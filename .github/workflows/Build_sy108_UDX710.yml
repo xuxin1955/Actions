@@ -215,6 +215,7 @@ jobs:
         echo "- 管理地址: 192.168.66.1" >> release.txt
         echo "- 登录账号: root" >> release.txt
         echo "- 密码: admin" >> release.txt
+        echo "- USB模式  默认: RNDIS 网络共享 + ADB 调试组合" >> release.txt
 
         echo "" >> release.txt
         echo "<details>" >> release.txt
