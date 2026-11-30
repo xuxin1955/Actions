@@ -5,18 +5,13 @@ case "${1:-status}" in
 	status) g_status; exit 0;;
 	start) exec /usr/libexec/udx-usb-gadget start;;
 	switch)
-		[ "$#" -ge 2 ] && [ "$#" -le 4 ] || exit 64
+		[ "$#" -ge 2 ] && [ "$#" -le 3 ] || exit 64
 		g_load_config || exit 1
 		PROFILE=$2
 		case "${3:-keep}" in keep) ;; acm) ACM=1;; no-acm) ACM=0;; *) exit 64;; esac
-		ADBARG= ADBJSON=
-		if [ "$#" = 4 ]; then
-			case "$4" in adb) ADB=1;; no-adb) ADB=0;; *) exit 64;; esac
-			ADBARG=" $4" ADBJSON=",\"$4\""
-		fi
 		g_profile && g_lock || exit $?
-		request="switch $PROFILE $ACM$ADBARG"
-		command="[\"/usr/libexec/udx-usb-gadget\",\"apply\",\"switch\",\"$PROFILE\",\"$ACM\"$ADBJSON]"
+		request="switch $PROFILE $ACM"
+		command="[\"/usr/libexec/udx-usb-gadget\",\"apply\",\"switch\",\"$PROFILE\",\"$ACM\"]"
 		;;
 	reset)
 		[ "$#" = 1 ] || exit 64
@@ -36,7 +31,7 @@ case "${1:-status}" in
 		exit 0
 		;;
 	*)
-		echo 'usage: udx-usbctl status | start | switch {ncm|ncm-software|rndis|rndis-software|ecm} [acm|no-acm] [adb|no-adb] | reset | stop | cancel-pending' >&2
+		echo 'usage: udx-usbctl status | start | switch {ncm|ncm-software|rndis|rndis-software|ecm} [acm|no-acm] | reset | stop | cancel-pending' >&2
 		exit 64;;
 esac
 if [ "$request" = reset ] && [ -f "$UDX_RUN/pending" ] && [ "$(g_read "$UDX_RUN/pending")" = reset ]; then

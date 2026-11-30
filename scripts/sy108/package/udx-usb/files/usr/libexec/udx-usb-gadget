@@ -63,18 +63,15 @@ case "${1:-}" in
 		g_console_stop && g_destroy || exit $?
 		;;
 	switch)
-		[ "$#" = 3 ] || [ "$#" = 4 ] || exit 64
+		[ "$#" = 3 ] || exit 64
 		requested_profile=$2 requested_acm=$3
 		g_load_config || exit 1
 		PROFILE=$requested_profile ACM=$requested_acm
-		if [ "$#" = 4 ]; then
-			case "$4" in adb) ADB=1;; no-adb) ADB=0;; *) exit 64;; esac
-		fi
 		g_profile || exit $?
 		g_preflight || exit $?
 		active_profile=$(sed -n 's/^profile=//p' "$UDX_RUN/applied" 2>/dev/null)
 		if [ "$active_profile" != "$PROFILE" ]; then
-			uci set "udx-usb.main.profile=$PROFILE" && uci set "udx-usb.main.acm=$ACM" && uci set "udx-usb.main.adb=$ADB" &&
+			uci set "udx-usb.main.profile=$PROFILE" && uci set "udx-usb.main.acm=$ACM" &&
 				uci commit udx-usb || { g_error 'saving the boot preference failed; restart not requested'; exit 1; }
 			sync
 			reboot || { g_error 'restart failed; saved profile will apply on the next boot'; exit 1; }
@@ -87,7 +84,7 @@ case "${1:-}" in
 		g_console_stop && g_destroy || exit $?
 		if g_create && g_state_save; then
 			g_state_load "$UDX_RUN/applied" || exit 1
-			uci set "udx-usb.main.profile=$PROFILE" && uci set "udx-usb.main.acm=$ACM" && uci set "udx-usb.main.adb=$ADB" &&
+			uci set "udx-usb.main.profile=$PROFILE" && uci set "udx-usb.main.acm=$ACM" &&
 			uci commit udx-usb || { g_error 'active profile changed but saving the boot preference failed'; exit 1; }
 			g_network_ready
 			rm -f "$previous"
