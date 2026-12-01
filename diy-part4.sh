@@ -11,3 +11,6 @@ echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSP
 
 # luci-app-airoha-npu
 git clone https://github.com/luanmuc/luci-app-airoha-npu.git package/luci-app-airoha-npu
+
+# istore
+echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.default
