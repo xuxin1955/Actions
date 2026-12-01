@@ -228,6 +228,10 @@ jobs:
         echo "- RTL8152 / RTL8153" >> release.txt
         echo "" >> release.txt
         echo "</details>" >> release.txt
+        # manifest / buildinfo 等仅用于生成上面的正文，发布产物里只保留固件本身
+        find "$FIRMWARE" -maxdepth 1 -type f \
+          ! -iname '*.bin' ! -iname '*.itb' ! -iname '*.img' \
+          ! -iname '*.trx' ! -iname '*.fip' -delete
         echo "status=success" >> $GITHUB_OUTPUT
 
         
