@@ -6,6 +6,9 @@ sed -i 's/192.168.1.1/192.168.10.1/g' package/base-files/files/bin/config_genera
 # OpenClash
 git clone --depth 1 https://github.com/vernesong/OpenClash.git package/luci-app-openclash
 
+# harbor-file
+git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/luci-app-harbor-file
+
 # QModem
 echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSPACE/openwrt/feeds.conf.default"
 
@@ -15,5 +18,3 @@ git clone https://github.com/luanmuc/luci-app-airoha-npu.git package/luci-app-ai
 # istore
 echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.default
 
-# OpenAppFilter
-git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/harbor-file
