@@ -14,3 +14,6 @@ git clone https://github.com/luanmuc/luci-app-airoha-npu.git package/luci-app-ai
 
 # istore
 echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.default
+
+# OpenAppFilter
+git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/harbor-file
