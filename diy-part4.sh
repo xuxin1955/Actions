@@ -9,11 +9,11 @@ git clone --depth 1 https://github.com/vernesong/OpenClash.git package/luci-app-
 # harbor-file
 git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/luci-app-harbor-file
 
-# QModem
-echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSPACE/openwrt/feeds.conf.default"
-
 # luci-app-airoha-npu
 git clone https://github.com/luanmuc/luci-app-airoha-npu.git package/luci-app-airoha-npu
+
+# QModem
+echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSPACE/openwrt/feeds.conf.default"
 
 # istore
 echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.default

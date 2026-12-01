@@ -6,12 +6,8 @@ cp -rf "$GITHUB_WORKSPACE/scripts/msm89xx/package/." package/
 cp -rf "$GITHUB_WORKSPACE/scripts/msm89xx/toolchain/." toolchain/
 cp -rf "$GITHUB_WORKSPACE/scripts/msm89xx/feeds.conf.default" feeds.conf.default
 
-# OpenAppFilter
-git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/harbor-file
-
-# turboacc
-# curl -sSL https://raw.githubusercontent.com/mufeng05/turboacc/main/add_turboacc.sh -o add_turboacc.sh && bash add_turboacc.sh
-# curl -sSL https://raw.githubusercontent.com/chenmozhijin/turboacc/luci/add_turboacc.sh -o add_turboacc.sh && bash add_turboacc.sh
+# harbor-file
+git clone --depth 1 https://github.com/destan19/luci-app-harbor-file.git package/luci-app-harbor-file
 
 # kenzo
 echo 'src-git kenzo https://github.com/kenzok8/openwrt-packages' >> feeds.conf.default
