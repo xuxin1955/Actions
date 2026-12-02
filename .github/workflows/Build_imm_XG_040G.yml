@@ -21,8 +21,8 @@ env:
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
-  ALL_DEVICES: "nokia_xg-040g-md nokia_xg-040g-md-ubi"
-  REPO_URL: https://github.com/immortalwrt/immortalwrt
+  ALL_DEVICES: "nokia_xg-040g-md-ubi nokia_xg-040g-tf-ubi"
+  REPO_URL: https://github.com/pbs05/ponwrt
   REPO_BRANCH: master
 
 jobs:
@@ -120,7 +120,6 @@ jobs:
       working-directory: ./openwrt
       run: |
         ./scripts/feeds update -a
-        
         ./scripts/feeds install -a -f
 
     - name: SSH 调试有效时间6h! 连接后输入q 输入exit即可退出，自动继续后续编译流程
@@ -134,7 +133,7 @@ jobs:
         for D in $ALL_DEVICES; do
           (
             set -e
-            cp -f config/nokia_xg-040g-md.config openwrt/.config
+            cp -f "config/$D.config" openwrt/.config
             cd openwrt
             sed -i '/CONFIG_TARGET_PROFILE/d' .config
             sed -i '/CONFIG_TARGET_airoha_an7581_DEVICE/d' .config
@@ -235,7 +234,7 @@ jobs:
         echo "release_name=$TAG" >> $GITHUB_OUTPUT
         MIRROR="${MIRROR:-https://gh-proxy.com/}"
         {
-          echo "## 🚀 ImmortalWrt firmware (贝尔光猫)"
+          echo "## 🚀 Nokia XG-040G 系列光猫固件（PonWrt / ImmortalWrt）"
           echo ""
           echo "- 编译时间: $(date +"%Y-%m-%d %H:%M")"
           echo "- 内核版本: $(grep -h "kmod-usb-core" meta/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')"
@@ -261,6 +260,12 @@ jobs:
           echo "📌 bug反馈交流 QQ 群: 1020967055"
           echo ""
           grep -h "luci-app-" meta/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u | sed 's/^/- /'
+          echo ""
+          echo "#### 光口（PON）"
+          echo "- luci-app-pon（PON 注册 / 光功率 / 线路配置）"
+          echo "- airoha-ponctl / airoha-pond（OMCI/OAM 协议）"
+          echo "- kmod-airoha-xpon / kmod-airoha-pon-frontend（xPON + 光前端驱动）"
+          echo "  > 刷机前需备份原厂 bosa / ri 分区，并在 PON 页面恢复板级身份数据，否则光口无法注册。"
           echo ""
           echo "#### USB 网卡驱动（RNDIS / NCM / ECM / MBIM）"
           echo "- kmod-usb-net-rndis（RNDIS）"
