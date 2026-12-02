@@ -159,6 +159,10 @@ jobs:
           openwrt/feeds.conf.default
         include-hidden-files: true
 
+    - name: Download sources
+      run: |
+        (cd openwrt && { make download -j"$(nproc)" || make download -j1; find dl -type f -size 0 -delete; find dl -type f -name '*.part' -delete; })
+
     - name: Build all devices
       id: compile
       run: |
@@ -172,9 +176,6 @@ jobs:
           (
             set -e
             cd openwrt
-            make download -j"$(nproc)" || make download -j1
-            find dl -type f -size 0 -delete
-            find dl -type f -name '*.part' -delete
             rm -rf bin/targets/*/*
             if [[ "${{ inputs.log_switch }}" == "true" ]]; then
               make -j1 V=s
