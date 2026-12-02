@@ -187,6 +187,8 @@ jobs:
             TGT=$(find bin/targets -mindepth 2 -maxdepth 2 -type d | head -1)
             [ -n "$TGT" ] || exit 1
             rm -rf "$TGT/packages"
+            mkdir -p "$GITHUB_WORKSPACE/artifacts/$D"
+            cp -a "$TGT"/. "$GITHUB_WORKSPACE/artifacts/$D/"
             mkdir -p "$GITHUB_WORKSPACE/firmware/$D" "$GITHUB_WORKSPACE/meta"
             cat "$TGT"/*.manifest > "$GITHUB_WORKSPACE/meta/$D.manifest" 2>/dev/null || true
             find "$TGT" -maxdepth 1 -type f \
@@ -208,7 +210,7 @@ jobs:
           else
             echo "::warning::$D 编译失败，跳过"
             echo "$D" >> failed.txt
-            rm -rf "firmware/$D"
+            rm -rf "firmware/$D" "artifacts/$D"
           fi
           df -h / | tail -1
           echo "::endgroup::"
@@ -222,7 +224,7 @@ jobs:
       if: env.UPLOAD_FIRMWARE == 'true' && steps.compile.outputs.status == 'success' && !cancelled()
       with:
         name: OpenWrt_firmware${{ env.FILE_DATE }}
-        path: firmware/**/*
+        path: artifacts/**/*
 
     - name: Generate release tag
       id: tag
@@ -241,6 +243,7 @@ jobs:
           echo "- 内核版本: $(grep -h "kmod-usb-core" meta/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')"
           echo "- 源码仓库: ${REPO_URL}"
           echo "- 分支: ${REPO_BRANCH}"
+          echo "- U-Boot: [下载](https://github.com/pbs05/uboot-an758x)"
           echo "- 管理地址: 192.168.10.1"
           echo "- 默认账号: root / 无密码"
           echo ""
