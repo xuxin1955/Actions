@@ -35,48 +35,82 @@ platform_check_image() {
     return 0
 }
 
+verify_write() {
+    local src="$1" dev="$2" name="$3"
+    local size full remain src_md5 dst_md5 src_tail dst_tail
+
+    size=$(wc -c < "$src")
+    full=$(( size / 4096 ))
+    remain=$(( size % 4096 ))
+    [ "$full" -gt 0 ] || { echo "sysupgrade: $name too small"; return 1; }
+
+    src_md5=$(dd if="$src" bs=4096 count=$full 2>/dev/null | md5sum | awk '{print $1}')
+    dd if="$src" of="$dev" bs=4096 conv=fsync 2>/dev/null || return 1
+    sync
+    dst_md5=$(dd if="$dev" bs=4096 count=$full 2>/dev/null | md5sum | awk '{print $1}')
+
+    [ "$src_md5" = "$dst_md5" ] || {
+        echo "sysupgrade: $name verify FAILED ($src_md5 != $dst_md5)"
+        return 1
+    }
+
+    if [ "$remain" -gt 0 ]; then
+        src_tail=$(dd if="$src" bs=4096 skip=$full count=1 2>/dev/null | dd bs=1 count=$remain 2>/dev/null | md5sum | awk '{print $1}')
+        dst_tail=$(dd if="$dev" bs=4096 skip=$full count=1 2>/dev/null | dd bs=1 count=$remain 2>/dev/null | md5sum | awk '{print $1}')
+        [ "$src_tail" = "$dst_tail" ] || {
+            echo "sysupgrade: $name tail verify FAILED ($src_tail != $dst_tail)"
+            return 1
+        }
+    fi
+
+    echo "sysupgrade: $name verified ok ($size bytes)"
+    return 0
+}
+
+abort_no_reboot() {
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    echo "sysupgrade: WRITE FAILED - reboot aborted, power cycle manually"
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    exit 1
+}
+
 platform_do_upgrade() {
     local tar_file="$1"
     local boot_part rootfs_part
     local keep_config=0
+    local board_dir tmpdir overlay_dev
 
     [ -n "$UPGRADE_BACKUP" ] && [ -f "$UPGRADE_BACKUP" ] && keep_config=1
 
-    local board_dir=$(tar tf "$tar_file" | grep -m 1 '^sysupgrade-.*/$')
+    board_dir=$(tar tf "$tar_file" 2>/dev/null | grep -m 1 '^sysupgrade-.*/$')
     board_dir=${board_dir%/}
-
-    [ -n "$board_dir" ] || {
-        echo "sysupgrade: cannot find board directory"
-        return 1
-    }
+    [ -n "$board_dir" ] || { echo "sysupgrade: cannot find board directory"; abort_no_reboot; }
 
     boot_part=$(find_mmc_part "boot")
     rootfs_part=$(find_mmc_part "rootfs")
+    [ -n "$boot_part" ] || { echo "sysupgrade: cannot find 'boot' partition"; abort_no_reboot; }
+    [ -n "$rootfs_part" ] || { echo "sysupgrade: cannot find 'rootfs' partition"; abort_no_reboot; }
 
-    [ -z "$boot_part" ] && {
-        echo "sysupgrade: cannot find 'boot' partition"
-        return 1
-    }
+    tmpdir=/tmp/sysupgrade-verify
+    rm -rf "$tmpdir"
+    mkdir -p "$tmpdir"
 
-    [ -z "$rootfs_part" ] && {
-        echo "sysupgrade: cannot find 'rootfs' partition"
-        return 1
-    }
+    tar -xOf "$tar_file" "${board_dir}/kernel" > "$tmpdir/kernel" 2>/dev/null || { echo "sysupgrade: extract kernel failed"; abort_no_reboot; }
+    tar -xOf "$tar_file" "${board_dir}/root" > "$tmpdir/root" 2>/dev/null || { echo "sysupgrade: extract root failed"; abort_no_reboot; }
 
     echo "sysupgrade: writing kernel to $boot_part"
-    tar -xOf "$tar_file" "${board_dir}/kernel" 2>/dev/null |
-        dd of="$boot_part" bs=4096 conv=fsync || {
-            echo "sysupgrade: failed to write kernel"
-            return 1
-        }
+    verify_write "$tmpdir/kernel" "$boot_part" kernel || {
+        echo "sysupgrade: kernel not written correctly"
+        abort_no_reboot
+    }
 
     echo "sysupgrade: writing rootfs to $rootfs_part"
-    tar -xOf "$tar_file" "${board_dir}/root" 2>/dev/null |
-        dd of="$rootfs_part" bs=4096 conv=fsync || {
-            echo "sysupgrade: failed to write rootfs"
-            return 1
-        }
+    verify_write "$tmpdir/root" "$rootfs_part" rootfs || {
+        echo "sysupgrade: rootfs not written correctly"
+        abort_no_reboot
+    }
 
+    rm -rf "$tmpdir"
     sync
 
     if [ "$keep_config" -ne 1 ]; then
@@ -91,6 +125,11 @@ platform_do_upgrade() {
     else
         echo "sysupgrade: keeping config, skip overlay wipe"
     fi
+
+    echo "sysupgrade: all writes verified, flushing before reboot"
+    sync
+    sync
+    sleep 5
 }
 
 platform_pre_upgrade() {
