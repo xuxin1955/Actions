@@ -47,54 +47,78 @@ fi
 WORK=$(mktemp -d) || exit 2
 trap 'rm -rf "$WORK"' EXIT
 
+MAX_OFFSET=5
 ok=0; fuzz=0; fail=0
 
 apply_group() {
 	local tree="$1"; shift
-	local p rel out rc
+	local p rel out rc maxoff
 	for p in "$@"; do
 		[ -f "$p" ] || continue
 		rel="${p#"$SCRIPTS/"}"
 		out=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=2 -d "$tree" -i "$p" 2>&1)
 		rc=$?
-		if [ $rc -eq 0 ] && ! echo "$out" | grep -qiE 'fuzz|offset'; then
+		maxoff=$(printf '%s\n' "$out" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
+		[ -z "$maxoff" ] && maxoff=0
+		if [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ] && ! printf '%s\n' "$out" | grep -qiE 'fuzz|offset'; then
 			echo "  [OK]   $rel"; ok=$((ok+1))
-		elif [ $rc -eq 0 ]; then
-			echo "  [FUZZ] $rel"
+		elif [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ]; then
+			echo "  [FUZZ] $rel (max offset $maxoff)"
 			echo "::warning::kernel patch applied with fuzz/offset: $rel"
-			echo "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+			printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
 			fuzz=$((fuzz+1))
+		elif [ $rc -eq 0 ] && [ "$maxoff" -gt "$MAX_OFFSET" ]; then
+			echo "  [FAIL] $rel (max offset $maxoff > $MAX_OFFSET)"
+			echo "::error::kernel patch $rel applied with offset $maxoff (> $MAX_OFFSET), likely wrong location: linux-$KVER"
+			printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+			fail=$((fail+1)); break
 		else
 			echo "  [FAIL] $rel"
 			echo "::error::kernel patch failed on linux-$KVER: $rel"
-			echo "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
-			fail=$((fail+1))
+			printf '%s\n' "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
+			fail=$((fail+1)); break
 		fi
 	done
 }
 
+check_count() {
+	local label="$1" expect="$2" got="$3"
+	if [ "$got" -ne "$expect" ]; then
+		echo "::error::$label: expected $expect patches, found $got"
+		echo "::error::patch set out of sync, blocked"
+		exit 2
+	fi
+}
+
 echo "== kernel patch check: $KVER"
+
+HACKS=$(ls "$SCRIPTS/target/linux/generic/hack-7.3"/*.patch 2>/dev/null | sort)
+TP=$(ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/*.patch 2>/dev/null | sort)
+TC=$(ls "$SCRIPTS/toolchain/kernel-headers/patches"/*.patch 2>/dev/null | sort)
+ATH=$(ls "$SCRIPTS/package/kernel/mac80211/patches/ath"/*.patch 2>/dev/null | sort)
+NH=$(printf '%s\n' "$HACKS" | grep -c .)
+NTP=$(printf '%s\n' "$TP" | grep -c .)
+NTC=$(printf '%s\n' "$TC" | grep -c .)
+NATH=$(printf '%s\n' "$ATH" | grep -c .)
+echo "== target/linux: $NH hack + $NTP patches; toolchain: $NTC; ath: $NATH"
+check_count hack-7.3 2 "$NH"
+check_count patches-7.3 16 "$NTP"
+check_count toolchain 1 "$NTC"
+check_count ath 5 "$NATH"
 
 mkdir -p "$WORK/t1"
 tar -xf "$TARBALL" -C "$WORK/t1" || { echo "::error::extract failed" >&2; exit 2; }
 T1=$(find "$WORK/t1" -mindepth 1 -maxdepth 1 -type d | head -1)
-HACKS=$(ls "$SCRIPTS/target/linux/generic/hack-7.3"/*.patch 2>/dev/null | sort)
-TP=$(ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/*.patch 2>/dev/null | sort)
-echo "== target/linux: $(echo "$HACKS" | grep -c .) hack + $(echo "$TP" | grep -c .) patches"
 apply_group "$T1" $HACKS $TP
 
 mkdir -p "$WORK/t2"
 tar -xf "$TARBALL" -C "$WORK/t2" || { echo "::error::extract failed" >&2; exit 2; }
 T2=$(find "$WORK/t2" -mindepth 1 -maxdepth 1 -type d | head -1)
-TC=$(ls "$SCRIPTS/toolchain/kernel-headers/patches"/*.patch 2>/dev/null | sort)
-echo "== toolchain/kernel-headers: $(echo "$TC" | grep -c .) patches"
 apply_group "$T2" $TC
 
 MAC80211_MK="$SCRIPTS/package/kernel/mac80211/Makefile"
 BP_VER=$(sed -n 's/^PKG_SOURCE_VERSION *:= *//p' "$MAC80211_MK" 2>/dev/null | head -1)
 BP_HASH=$(sed -n 's/^PKG_HASH *:= *//p' "$MAC80211_MK" 2>/dev/null | head -1)
-ATH_DIR="$SCRIPTS/package/kernel/mac80211/patches/ath"
-ATH=$(ls "$ATH_DIR"/*.patch 2>/dev/null | sort)
 case "$BP_VER" in ''|*[!0-9.]*) echo "::error::cannot parse backports version from mac80211 Makefile" >&2; exit 2;; esac
 BP_TARBALL="$OW/dl/backports-$BP_VER.tar.zst"
 if [ ! -f "$BP_TARBALL" ]; then
@@ -123,7 +147,7 @@ apply_group "$T3" $ATH
 
 check_pkg_patch() {
 	local mk="$1" verkey="$2" hashkey="$3" tname="$4" urlbase="$5" patchfile="$6" label="$7"
-	local ver hsh tar f actual tree out rc
+	local ver hsh tar f actual tree out rc maxoff
 	[ -f "$mk" ] || { echo "  [FAIL] $label: Makefile missing: $mk" >&2; fail=$((fail+1)); return; }
 	[ -f "$patchfile" ] || { echo "  [FAIL] $label: patch missing: $patchfile" >&2; fail=$((fail+1)); return; }
 	ver=$(sed -n "s/^${verkey} *:= *//p" "$mk" | head -1)
@@ -151,17 +175,24 @@ check_pkg_patch() {
 	esac
 	tree=$(find "$WORK/$label" -mindepth 1 -maxdepth 1 -type d | head -1)
 	out=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=2 -d "$tree" -i "$patchfile" 2>&1); rc=$?
-	if [ $rc -eq 0 ] && ! echo "$out" | grep -qiE 'fuzz|offset'; then
+	maxoff=$(printf '%s\n' "$out" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
+	[ -z "$maxoff" ] && maxoff=0
+	if [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ] && ! printf '%s\n' "$out" | grep -qiE 'fuzz|offset'; then
 		echo "  [OK]   $label: $(basename "$patchfile")"; ok=$((ok+1))
-	elif [ $rc -eq 0 ]; then
-		echo "  [FUZZ] $label: $(basename "$patchfile")"
+	elif [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ]; then
+		echo "  [FUZZ] $label: $(basename "$patchfile") (max offset $maxoff)"
 		echo "::warning::$label patch applied with fuzz/offset"
-		echo "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+		printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
 		fuzz=$((fuzz+1))
+	elif [ $rc -eq 0 ] && [ "$maxoff" -gt "$MAX_OFFSET" ]; then
+		echo "  [FAIL] $label: $(basename "$patchfile") (max offset $maxoff > $MAX_OFFSET)"
+		echo "::error::$label patch applied with offset $maxoff (> $MAX_OFFSET), blocked"
+		printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+		fail=$((fail+1))
 	else
 		echo "  [FAIL] $label: $(basename "$patchfile")"
 		echo "::error::$label patch failed, blocked"
-		echo "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
+		printf '%s\n' "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
 		fail=$((fail+1))
 	fi
 }
@@ -212,4 +243,38 @@ if [ "$fail" -gt 0 ]; then
 	echo "::error::$fail kernel patch(es) failed on linux-$KVER, blocked" >&2
 	exit 1
 fi
+
+check_landing() {
+	local sym="$1" file="$2"
+	if [ ! -f "$T1/$file" ]; then
+		echo "::error::kernel patch landing check: missing file $file"
+		return 1
+	fi
+	if ! grep -qF -- "$sym" "$T1/$file" 2>/dev/null; then
+		echo "::error::kernel patch landing check: missing '$sym' in $file"
+		return 1
+	fi
+	return 0
+}
+
+echo "== kernel patch landing check"
+land_fail=0
+check_landing 'atmsvc_msg' 'include/uapi/linux/atmsvc.h' || land_fail=$((land_fail+1))
+check_landing 'wcn36xx_count_active_sessions' 'drivers/net/wireless/ath/wcn36xx/smd.c' || land_fail=$((land_fail+1))
+check_landing 'wcn36xx_iface_combinations' 'drivers/net/wireless/ath/wcn36xx/main.c' || land_fail=$((land_fail+1))
+check_landing '__uint128_t' 'arch/arm64/include/uapi/asm/ptrace.h' || land_fail=$((land_fail+1))
+check_landing 'qcom_memshare' 'drivers/soc/qcom/Makefile' || land_fail=$((land_fail+1))
+check_landing 'MEMSHARE' 'drivers/soc/qcom/Kconfig' || land_fail=$((land_fail+1))
+check_landing 'static inline char *strncpy' 'include/linux/string.h' || land_fail=$((land_fail+1))
+for f in include/uapi/linux/atmsvc.h include/uapi/linux/atm_eni.h include/dt-bindings/soc/qcom,memshare.h drivers/soc/qcom/memshare.c; do
+	if [ ! -f "$T1/$f" ]; then
+		echo "::error::kernel patch landing check: missing new file $f"
+		land_fail=$((land_fail+1))
+	fi
+done
+if [ "$land_fail" -gt 0 ]; then
+	echo "::error::$land_fail kernel patch landing check(s) failed on linux-$KVER. 补丁逻辑未完整落地，已阻断编译。"
+	exit 1
+fi
+echo "== landing check OK"
 exit 0

@@ -1,62 +1,6 @@
-From 27e904228d28141aff4a4f0d17cdd768e619f641 Mon Sep 17 00:00:00 2001
-From: jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
-Date: Sun, 18 Oct 2026 21:30:56 +0800
-Subject: [PATCH 5/7] usb: support Orca controllers and PAM offload
-
-Integrate Orca DWC3, PHY and reset handling with PAM USB offload. Add the SIPA-backed NCM/RNDIS paths and virtual serial gadget function, including their configuration and shared interfaces. Describe fixed host/peripheral roles in the bindings; board activation is separate.
----
- .../bindings/phy/sprd,orca-usb-phy.yaml       |   56 +
- .../bindings/reset/sprd,orca-usb-reset.yaml   |   24 +
- .../bindings/usb/sprd,orca-dwc3.yaml          |   42 +
- drivers/phy/Kconfig                           |    2 +
- drivers/phy/Makefile                          |    2 +
- drivers/phy/sprd/Kconfig                      |   10 +
- drivers/phy/sprd/Makefile                     |    2 +
- drivers/phy/sprd/phy-sprd-orca-usb-regs.h     |   67 +
- drivers/phy/sprd/phy-sprd-orca-usb.c          |  558 +++++++++
- drivers/reset/Kconfig                         |    7 +
- drivers/reset/Makefile                        |    2 +
- drivers/reset/reset-sprd-orca-usb.c           |   89 ++
- drivers/usb/dwc3/core.c                       |  157 ++-
- drivers/usb/dwc3/core.h                       |    7 +
- drivers/usb/dwc3/dwc3-of-simple.c             |  173 ++-
- drivers/usb/dwc3/gadget.c                     |  221 +++-
- drivers/usb/dwc3/gadget.h                     |    7 +
- drivers/usb/gadget/Kconfig                    |   10 +
- drivers/usb/gadget/composite.c                |   58 +
- drivers/usb/gadget/function/Makefile          |    2 +
- drivers/usb/gadget/function/f_ncm.c           |  387 +++++-
- drivers/usb/gadget/function/f_rndis.c         |  393 +++++-
- drivers/usb/gadget/function/f_vserial.c       |  668 ++++++++++
- drivers/usb/gadget/function/rndis.c           |   28 +-
- drivers/usb/gadget/function/rndis.h           |    3 +
- drivers/usb/gadget/function/u_ether.c         |  221 +++-
- drivers/usb/gadget/function/u_ether.h         |    6 +
- drivers/usb/gadget/function/u_ncm.h           |    1 +
- drivers/usb/gadget/function/u_rndis.h         |    1 +
- drivers/usb/misc/Kconfig                      |   14 +
- drivers/usb/misc/Makefile                     |    2 +
- drivers/usb/misc/sprd-pamu3.c                 | 1091 +++++++++++++++++
- drivers/usb/misc/sprd-pamu3.h                 |  244 ++++
- include/linux/usb/composite.h                 |   11 +
- include/linux/usb/sprd-pamu3.h                |   59 +
- 35 files changed, 4578 insertions(+), 47 deletions(-)
- create mode 100644 Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
- create mode 100644 Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
- create mode 100644 Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
- create mode 100644 drivers/phy/sprd/Kconfig
- create mode 100644 drivers/phy/sprd/Makefile
- create mode 100644 drivers/phy/sprd/phy-sprd-orca-usb-regs.h
- create mode 100644 drivers/phy/sprd/phy-sprd-orca-usb.c
- create mode 100644 drivers/reset/reset-sprd-orca-usb.c
- create mode 100644 drivers/usb/gadget/function/f_vserial.c
- create mode 100644 drivers/usb/misc/sprd-pamu3.c
- create mode 100644 drivers/usb/misc/sprd-pamu3.h
- create mode 100644 include/linux/usb/sprd-pamu3.h
-
 diff --git a/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml b/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
 new file mode 100644
-index 000000000..fbe8eb65d
+index 0000000..fbe8eb6
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
 @@ -0,0 +1,56 @@
@@ -118,7 +62,7 @@ index 000000000..fbe8eb65d
 +additionalProperties: false
 diff --git a/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml b/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
 new file mode 100644
-index 000000000..fc5044a5a
+index 0000000..fc5044a
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
 @@ -0,0 +1,24 @@
@@ -148,7 +92,7 @@ index 000000000..fc5044a5a
 +additionalProperties: false
 diff --git a/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml b/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
 new file mode 100644
-index 000000000..d5190a9b6
+index 0000000..d5190a9
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
 @@ -0,0 +1,42 @@
@@ -195,7 +139,7 @@ index 000000000..d5190a9b6
 +required: [compatible, clocks, clock-names, phys, phy-names, ranges]
 +additionalProperties: false
 diff --git a/drivers/phy/Kconfig b/drivers/phy/Kconfig
-index 19f3b7d12..02d4881fc 100644
+index 19f3b7d..02d4881 100644
 --- a/drivers/phy/Kconfig
 +++ b/drivers/phy/Kconfig
 @@ -203,4 +203,6 @@ source "drivers/phy/tegra/Kconfig"
@@ -206,7 +150,7 @@ index 19f3b7d12..02d4881fc 100644
 +
  endmenu
 diff --git a/drivers/phy/Makefile b/drivers/phy/Makefile
-index d7aa516bc..61ce39fa3 100644
+index d7aa516..61ce39f 100644
 --- a/drivers/phy/Makefile
 +++ b/drivers/phy/Makefile
 @@ -54,3 +54,5 @@ obj-$(CONFIG_GENERIC_PHY)		+= allwinner/	\
@@ -217,7 +161,7 @@ index d7aa516bc..61ce39fa3 100644
 +obj-y += sprd/
 diff --git a/drivers/phy/sprd/Kconfig b/drivers/phy/sprd/Kconfig
 new file mode 100644
-index 000000000..4a62db9ff
+index 0000000..4a62db9
 --- /dev/null
 +++ b/drivers/phy/sprd/Kconfig
 @@ -0,0 +1,10 @@
@@ -233,7 +177,7 @@ index 000000000..4a62db9ff
 +	  USB0 and USB1 controllers.
 diff --git a/drivers/phy/sprd/Makefile b/drivers/phy/sprd/Makefile
 new file mode 100644
-index 000000000..68dceb06e
+index 0000000..68dceb0
 --- /dev/null
 +++ b/drivers/phy/sprd/Makefile
 @@ -0,0 +1,2 @@
@@ -241,7 +185,7 @@ index 000000000..68dceb06e
 +obj-$(CONFIG_PHY_SPRD_ORCA_USB) += phy-sprd-orca-usb.o
 diff --git a/drivers/phy/sprd/phy-sprd-orca-usb-regs.h b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
 new file mode 100644
-index 000000000..276bec115
+index 0000000..276bec1
 --- /dev/null
 +++ b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
 @@ -0,0 +1,67 @@
@@ -314,7 +258,7 @@ index 000000000..276bec115
 +#endif
 diff --git a/drivers/phy/sprd/phy-sprd-orca-usb.c b/drivers/phy/sprd/phy-sprd-orca-usb.c
 new file mode 100644
-index 000000000..2802f2d7b
+index 0000000..2802f2d
 --- /dev/null
 +++ b/drivers/phy/sprd/phy-sprd-orca-usb.c
 @@ -0,0 +1,558 @@
@@ -877,7 +821,7 @@ index 000000000..2802f2d7b
 +MODULE_AUTHOR("Jiayong Yang <jiayong.yang@unisoc.com>");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
-index 3168ab1ee..fcfd119d9 100644
+index 3168ab1..fcfd119 100644
 --- a/drivers/reset/Kconfig
 +++ b/drivers/reset/Kconfig
 @@ -448,3 +448,10 @@ source "drivers/reset/sti/Kconfig"
@@ -892,7 +836,7 @@ index 3168ab1ee..fcfd119d9 100644
 +	help
 +	  Pulse the USB0 and USB1/PAM reset groups on Spreadtrum Orca (UDX710).
 diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
-index 45ad17062..b6b4f53b9 100644
+index 45ad170..b6b4f53 100644
 --- a/drivers/reset/Makefile
 +++ b/drivers/reset/Makefile
 @@ -54,3 +54,5 @@ obj-$(CONFIG_RESET_UNIPHIER) += reset-uniphier.o
@@ -903,7 +847,7 @@ index 45ad17062..b6b4f53b9 100644
 +obj-$(CONFIG_RESET_SPRD_ORCA_USB) += reset-sprd-orca-usb.o
 diff --git a/drivers/reset/reset-sprd-orca-usb.c b/drivers/reset/reset-sprd-orca-usb.c
 new file mode 100644
-index 000000000..50f9850d5
+index 0000000..50f9850
 --- /dev/null
 +++ b/drivers/reset/reset-sprd-orca-usb.c
 @@ -0,0 +1,89 @@
@@ -997,7 +941,7 @@ index 000000000..50f9850d5
 +MODULE_LICENSE("GPL");
 +MODULE_DESCRIPTION("Orca USB reset groups and independent PAM reset");
 diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
-index fd5c2cd36..19ae326ff 100644
+index fd5c2cd..19ae326 100644
 --- a/drivers/usb/dwc3/core.c
 +++ b/drivers/usb/dwc3/core.c
 @@ -32,6 +32,7 @@
@@ -1263,10 +1207,10 @@ index fd5c2cd36..19ae326ff 100644
 +MODULE_LICENSE("GPL");
  MODULE_DESCRIPTION("DesignWare USB3 DRD Controller Driver");
 diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
-index f3dabb37f..b8e49edf4 100644
+index 267c922..c5a0254 100644
 --- a/drivers/usb/dwc3/core.h
 +++ b/drivers/usb/dwc3/core.h
-@@ -1226,6 +1226,13 @@ struct dwc3 {
+@@ -1227,6 +1227,13 @@ struct dwc3 {
  	struct resource		xhci_resources[DWC3_XHCI_RESOURCES_NUM];
  
  	struct dwc3_event_buffer *ev_buf;
@@ -1281,7 +1225,7 @@ index f3dabb37f..b8e49edf4 100644
  
  	struct usb_gadget	*gadget;
 diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple.c
-index c11614333..082b2f998 100644
+index c116143..082b2f9 100644
 --- a/drivers/usb/dwc3/dwc3-of-simple.c
 +++ b/drivers/usb/dwc3/dwc3-of-simple.c
 @@ -21,6 +21,22 @@
@@ -1579,7 +1523,7 @@ index c11614333..082b2f998 100644
  MODULE_DESCRIPTION("DesignWare USB3 OF Simple Glue Layer");
  MODULE_AUTHOR("Felipe Balbi <balbi@ti.com>");
 diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
-index ee8372356..a339b1d7d 100644
+index a76f669..1519f70 100644
 --- a/drivers/usb/dwc3/gadget.c
 +++ b/drivers/usb/dwc3/gadget.c
 @@ -16,11 +16,13 @@
@@ -1609,16 +1553,16 @@ index ee8372356..a339b1d7d 100644
  	return dwc3_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETEPCONFIG, &params);
  }
  
-@@ -971,6 +979,8 @@ static int __dwc3_gadget_ep_enable(struct dwc3_ep *dep, unsigned int action)
+@@ -1019,6 +1027,8 @@ static int __dwc3_gadget_ep_enable(struct dwc3_ep *dep, unsigned int action)
  	 * Issue StartTransfer here with no-op TRB so we can always rely on No
  	 * Response Update Transfer command.
  	 */
 +	if (dwc3_pamu3_ep_owned(dep))
 +		goto out;
- 	if (usb_endpoint_xfer_bulk(desc) ||
- 			usb_endpoint_xfer_int(desc)) {
- 		struct dwc3_gadget_ep_cmd_params params;
-@@ -1180,12 +1190,177 @@ static int dwc3_gadget_ep_disable(struct usb_ep *ep)
+ 	if (dep->stream_capable) {
+ 		if (dep->flags & (DWC3_EP_END_TRANSFER_PENDING |
+ 				  DWC3_EP_DELAY_STOP)) {
+@@ -1204,12 +1214,177 @@ static int dwc3_gadget_ep_disable(struct usb_ep *ep)
  		return 0;
  
  	spin_lock_irqsave(&dwc->lock, flags);
@@ -1797,17 +1741,17 @@ index ee8372356..a339b1d7d 100644
  static struct usb_request *dwc3_gadget_ep_alloc_request(struct usb_ep *ep,
  		gfp_t gfp_flags)
  {
-@@ -1990,6 +2165,9 @@ static int __dwc3_gadget_ep_queue(struct dwc3_ep *dep, struct dwc3_request *req)
+@@ -2019,6 +2194,9 @@ static int __dwc3_gadget_ep_queue(struct dwc3_ep *dep, struct dwc3_request *req)
  {
  	struct dwc3		*dwc = dep->dwc;
  
 +	if (dwc3_pamu3_ep_owned(dep))
 +		return -EBUSY;
 +
- 	if (!dep->endpoint.desc || !dwc->pullups_connected || !dwc->connected) {
+ 	if (!(dep->flags & DWC3_EP_ENABLED) || !dep->endpoint.desc ||
+ 	    !dwc->pullups_connected || !dwc->connected) {
  		dev_dbg(dwc->dev, "%s: can't queue to disabled endpoint\n",
- 				dep->name);
-@@ -2912,11 +3090,11 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
+@@ -2942,11 +3120,11 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
   *
   * To calculate RxFIFO size we need two numbers:
   * MDWIDTH = size, in bits, of the internal memory bus
@@ -1821,7 +1765,7 @@ index ee8372356..a339b1d7d 100644
   *
   * 24 bytes is for 3x SETUP packets
   * 16 bytes is a clock domain crossing tolerance
-@@ -2926,6 +3104,8 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
+@@ -2956,6 +3134,8 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
  static void dwc3_gadget_setup_nump(struct dwc3 *dwc)
  {
  	u32 ram2_depth;
@@ -1830,7 +1774,7 @@ index ee8372356..a339b1d7d 100644
  	u32 mdwidth;
  	u32 nump;
  	u32 reg;
-@@ -2933,7 +3113,18 @@ static void dwc3_gadget_setup_nump(struct dwc3 *dwc)
+@@ -2963,7 +3143,18 @@ static void dwc3_gadget_setup_nump(struct dwc3 *dwc)
  	ram2_depth = DWC3_GHWPARAMS7_RAM2_DEPTH(dwc->hwparams.hwparams7);
  	mdwidth = dwc3_mdwidth(dwc);
  
@@ -1850,7 +1794,7 @@ index ee8372356..a339b1d7d 100644
  	nump = min_t(u32, nump, 16);
  
  	/* update NumP */
-@@ -2960,18 +3151,20 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
+@@ -2991,18 +3182,20 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
  		dwc3_writel(dwc, DWC3_DEV_IMOD(0), 0);
  	}
  
@@ -1882,7 +1826,7 @@ index ee8372356..a339b1d7d 100644
  	dwc3_writel(dwc, DWC3_GRXTHRCFG, reg);
  
 diff --git a/drivers/usb/dwc3/gadget.h b/drivers/usb/dwc3/gadget.h
-index 45f113b3c..4a094cb99 100644
+index 45f113b..4a094cb 100644
 --- a/drivers/usb/dwc3/gadget.h
 +++ b/drivers/usb/dwc3/gadget.h
 @@ -19,6 +19,13 @@ struct dwc3;
@@ -1900,7 +1844,7 @@ index 45f113b3c..4a094cb99 100644
  #define DWC3_DEPCFG_INT_NUM(n)		(((n) & 0x1f) << 0)
  #define DWC3_DEPCFG_XFER_COMPLETE_EN	BIT(8)
 diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
-index 76521555e..5e36a9d5b 100644
+index 7652155..5e36a9d 100644
 --- a/drivers/usb/gadget/Kconfig
 +++ b/drivers/usb/gadget/Kconfig
 @@ -237,6 +237,16 @@ config USB_CONFIGFS
@@ -1921,7 +1865,7 @@ index 76521555e..5e36a9d5b 100644
  	bool "Generic serial bulk in/out"
  	depends on USB_CONFIGFS
 diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
-index df39e3487..9d6ff7281 100644
+index 1b22381..7dbb984 100644
 --- a/drivers/usb/gadget/composite.c
 +++ b/drivers/usb/gadget/composite.c
 @@ -942,6 +942,8 @@ static void reset_config(struct usb_composite_dev *cdev)
@@ -2004,7 +1948,7 @@ index df39e3487..9d6ff7281 100644
  {
  	return kasprintf(GFP_KERNEL, "%s %s with %s", init_utsname()->sysname,
 diff --git a/drivers/usb/gadget/function/Makefile b/drivers/usb/gadget/function/Makefile
-index 7ce163727..53ccbf4de 100644
+index 7ce1637..53ccbf4 100644
 --- a/drivers/usb/gadget/function/Makefile
 +++ b/drivers/usb/gadget/function/Makefile
 @@ -56,3 +56,5 @@ usb_f_printer-y			:= f_printer.o
@@ -2014,7 +1958,7 @@ index 7ce163727..53ccbf4de 100644
 +
 +obj-$(CONFIG_USB_CONFIGFS_VSER) += f_vserial.o
 diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
-index 500c9c19c..89280ff25 100644
+index ab6da3e..521dc9b 100644
 --- a/drivers/usb/gadget/function/f_ncm.c
 +++ b/drivers/usb/gadget/function/f_ncm.c
 @@ -22,6 +22,8 @@
@@ -2370,7 +2314,7 @@ index 500c9c19c..89280ff25 100644
  	return ncm->port.in_ep->enabled ? 1 : 0;
  }
  
-@@ -1379,9 +1652,16 @@ static void ncm_disable(struct usb_function *f)
+@@ -1384,9 +1657,16 @@ static void ncm_disable(struct usb_function *f)
  
  	DBG(cdev, "ncm deactivated\n");
  
@@ -2390,7 +2334,7 @@ index 500c9c19c..89280ff25 100644
  	}
  
  	if (ncm->notify->enabled) {
-@@ -1455,9 +1735,13 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+@@ -1460,9 +1740,13 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
  		return -EINVAL;
  
  	ncm_opts = container_of(f->fi, struct f_ncm_opts, func_inst);
@@ -2405,7 +2349,7 @@ index 500c9c19c..89280ff25 100644
  		if (!os_desc_table)
  			return -ENOMEM;
  	}
-@@ -1555,6 +1839,50 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+@@ -1560,6 +1844,50 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
  			ncm_ss_function, ncm_ss_function);
  	if (status)
  		return status;
@@ -2456,7 +2400,7 @@ index 500c9c19c..89280ff25 100644
  
  	/*
  	 * NOTE:  all that is done without knowing or caring about
-@@ -1649,12 +1977,45 @@ static ssize_t ncm_opts_max_segment_size_store(struct config_item *item,
+@@ -1654,12 +1982,45 @@ static ssize_t ncm_opts_max_segment_size_store(struct config_item *item,
  
  CONFIGFS_ATTR(ncm_opts_, max_segment_size);
  
@@ -2502,7 +2446,7 @@ index 500c9c19c..89280ff25 100644
  	NULL,
  };
  
-@@ -1737,6 +2098,19 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
+@@ -1742,6 +2103,19 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
  	DBG(c->cdev, "ncm unbind\n");
  
  	ncm_opts = container_of(f->fi, struct f_ncm_opts, func_inst);
@@ -2522,7 +2466,7 @@ index 500c9c19c..89280ff25 100644
  
  	hrtimer_cancel(&ncm->task_timer);
  
-@@ -1773,6 +2147,11 @@ static struct usb_function *ncm_alloc(struct usb_function_instance *fi)
+@@ -1778,6 +2152,11 @@ static struct usb_function *ncm_alloc(struct usb_function_instance *fi)
  	opts = container_of(fi, struct f_ncm_opts, func_inst);
  	mutex_lock(&opts->lock);
  	opts->refcnt++;
@@ -2535,7 +2479,7 @@ index 500c9c19c..89280ff25 100644
  	/* export host's Ethernet address in CDC format */
  	status = gether_get_host_addr_cdc(opts->net, ncm->ethaddr,
 diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function/f_rndis.c
-index 7de1c5f8e..df48cad96 100644
+index 7de1c5f..df48cad 100644
 --- a/drivers/usb/gadget/function/f_rndis.c
 +++ b/drivers/usb/gadget/function/f_rndis.c
 @@ -25,6 +25,11 @@
@@ -3014,7 +2958,7 @@ index 7de1c5f8e..df48cad96 100644
  	rndis->port.cdc_filter = 0;
 diff --git a/drivers/usb/gadget/function/f_vserial.c b/drivers/usb/gadget/function/f_vserial.c
 new file mode 100644
-index 000000000..0a757c4c3
+index 0000000..0a757c4
 --- /dev/null
 +++ b/drivers/usb/gadget/function/f_vserial.c
 @@ -0,0 +1,668 @@
@@ -3687,7 +3631,7 @@ index 000000000..0a757c4c3
 +MODULE_LICENSE("GPL");
 +MODULE_DESCRIPTION("Spreadtrum vendor serial AP misc-device USB function");
 diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/rndis.c
-index a2fd239b7..f3e6c3319 100644
+index a2fd239..f3e6c33 100644
 --- a/drivers/usb/gadget/function/rndis.c
 +++ b/drivers/usb/gadget/function/rndis.c
 @@ -513,6 +513,14 @@ static int gen_ndis_set_resp(struct rndis_params *params, u32 OID,
@@ -3754,7 +3698,7 @@ index a2fd239b7..f3e6c3319 100644
  			__func__);
  		return rndis_reset_response(params,
 diff --git a/drivers/usb/gadget/function/rndis.h b/drivers/usb/gadget/function/rndis.h
-index 6206b8b74..4a7b3b854 100644
+index 6206b8b..4a7b3b8 100644
 --- a/drivers/usb/gadget/function/rndis.h
 +++ b/drivers/usb/gadget/function/rndis.h
 @@ -173,6 +173,9 @@ typedef struct rndis_params {
@@ -3768,7 +3712,7 @@ index 6206b8b74..4a7b3b854 100644
  	spinlock_t		resp_lock;
  } rndis_params;
 diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
-index 59d85d6a8..18b15503a 100644
+index 59d85d6..18b1550 100644
 --- a/drivers/usb/gadget/function/u_ether.c
 +++ b/drivers/usb/gadget/function/u_ether.c
 @@ -22,7 +22,9 @@
@@ -4050,7 +3994,7 @@ index 59d85d6a8..18b15503a 100644
  	flush_work(&dev->work);
  	free_netdev(dev->net);
 diff --git a/drivers/usb/gadget/function/u_ether.h b/drivers/usb/gadget/function/u_ether.h
-index c85a1cf3c..62bf6ca1d 100644
+index c85a1cf..62bf6ca 100644
 --- a/drivers/usb/gadget/function/u_ether.h
 +++ b/drivers/usb/gadget/function/u_ether.h
 @@ -37,6 +37,12 @@
@@ -4067,7 +4011,7 @@ index c85a1cf3c..62bf6ca1d 100644
  /*
   * This represents the USB side of an "ethernet" link, managed by a USB
 diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u_ncm.h
-index ce2f63586..e07704358 100644
+index ce2f635..e077043 100644
 --- a/drivers/usb/gadget/function/u_ncm.h
 +++ b/drivers/usb/gadget/function/u_ncm.h
 @@ -42,6 +42,7 @@ struct f_ncm_opts {
@@ -4079,7 +4023,7 @@ index ce2f63586..e07704358 100644
  
  #endif /* U_NCM_H */
 diff --git a/drivers/usb/gadget/function/u_rndis.h b/drivers/usb/gadget/function/u_rndis.h
-index 4e6461971..4037a462d 100644
+index 4e64619..4037a46 100644
 --- a/drivers/usb/gadget/function/u_rndis.h
 +++ b/drivers/usb/gadget/function/u_rndis.h
 @@ -52,6 +52,7 @@ struct f_rndis_opts {
@@ -4091,7 +4035,7 @@ index 4e6461971..4037a462d 100644
  	int				refcnt;
  };
 diff --git a/drivers/usb/misc/Kconfig b/drivers/usb/misc/Kconfig
-index 91b62acb5..75ea686d7 100644
+index 91b62ac..75ea686 100644
 --- a/drivers/usb/misc/Kconfig
 +++ b/drivers/usb/misc/Kconfig
 @@ -359,3 +359,17 @@ config USB_ONBOARD_DEV_USB5744
@@ -4113,7 +4057,7 @@ index 91b62acb5..75ea686d7 100644
 +	  lifecycle, with single-packet framing and the SIPA Ethernet backend.
 +	  Unsupported IOMMU/nonidentity DMA and ECM framing are refused.
 diff --git a/drivers/usb/misc/Makefile b/drivers/usb/misc/Makefile
-index 494ab0377..ccf70dbbe 100644
+index 494ab03..ccf70db 100644
 --- a/drivers/usb/misc/Makefile
 +++ b/drivers/usb/misc/Makefile
 @@ -35,3 +35,5 @@ obj-$(CONFIG_USB_SISUSBVGA)		+= sisusbvga/
@@ -4124,7 +4068,7 @@ index 494ab0377..ccf70dbbe 100644
 +obj-$(CONFIG_SPRD_PAMU3) += sprd-pamu3.o
 diff --git a/drivers/usb/misc/sprd-pamu3.c b/drivers/usb/misc/sprd-pamu3.c
 new file mode 100644
-index 000000000..6b2fb5b8e
+index 0000000..6b2fb5b
 --- /dev/null
 +++ b/drivers/usb/misc/sprd-pamu3.c
 @@ -0,0 +1,1091 @@
@@ -5221,7 +5165,7 @@ index 000000000..6b2fb5b8e
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/usb/misc/sprd-pamu3.h b/drivers/usb/misc/sprd-pamu3.h
 new file mode 100644
-index 000000000..8073c0e09
+index 0000000..8073c0e
 --- /dev/null
 +++ b/drivers/usb/misc/sprd-pamu3.h
 @@ -0,0 +1,244 @@
@@ -5470,7 +5414,7 @@ index 000000000..8073c0e09
 +
 +#endif /* _PAM_USB3_H_ */
 diff --git a/include/linux/usb/composite.h b/include/linux/usb/composite.h
-index c18041faf..af9622a30 100644
+index c18041f..af9622a 100644
 --- a/include/linux/usb/composite.h
 +++ b/include/linux/usb/composite.h
 @@ -419,6 +419,15 @@ extern void usb_composite_unregister(struct usb_composite_driver *driver);
@@ -5500,7 +5444,7 @@ index c18041faf..af9622a30 100644
  	spinlock_t			lock;
 diff --git a/include/linux/usb/sprd-pamu3.h b/include/linux/usb/sprd-pamu3.h
 new file mode 100644
-index 000000000..9f35a3848
+index 0000000..9f35a38
 --- /dev/null
 +++ b/include/linux/usb/sprd-pamu3.h
 @@ -0,0 +1,59 @@

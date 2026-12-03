@@ -26,7 +26,13 @@ if [ ! -d "$PATCH_DIR" ]; then
 	exit 2
 fi
 
-echo "== kernel patch check: $KVER against $(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l) patches"
+NPATCH=$(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l | tr -d ' ')
+EXPECT_PATCHES=12
+echo "== kernel patch check: $KVER against $NPATCH patches"
+if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
+	echo "::error::expected $EXPECT_PATCHES kernel patches, found $NPATCH"
+	exit 2
+fi
 
 TARBALL="$OW/dl/linux-$KVER.tar.xz"
 DL=0
@@ -55,23 +61,31 @@ tar -xf "$TARBALL" -C "$WORK" || { echo "::error::extract failed" >&2; exit 2; }
 TREE="$WORK/linux-$KVER"
 [ -d "$TREE" ] || TREE=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -1)
 
+MAX_OFFSET=5
 ok=0; fuzz=0; fail=0
 for p in $(ls "$PATCH_DIR"/*.patch 2>/dev/null | sort); do
 	rel=$(basename "$p")
 	out=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=2 -d "$TREE" -i "$p" 2>&1)
 	rc=$?
-	if [ $rc -eq 0 ] && ! echo "$out" | grep -qiE 'fuzz|offset'; then
+	maxoff=$(printf '%s\n' "$out" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
+	[ -z "$maxoff" ] && maxoff=0
+	if [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ] && ! printf '%s\n' "$out" | grep -qiE 'fuzz|offset'; then
 		echo "  [OK]   $rel"; ok=$((ok+1))
-	elif [ $rc -eq 0 ]; then
-		echo "  [FUZZ] $rel"
+	elif [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ]; then
+		echo "  [FUZZ] $rel (max offset $maxoff)"
 		echo "::warning::kernel patch applied with fuzz/offset: $rel"
-		echo "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+		printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
 		fuzz=$((fuzz+1))
+	elif [ $rc -eq 0 ] && [ "$maxoff" -gt "$MAX_OFFSET" ]; then
+		echo "  [FAIL] $rel (max offset $maxoff > $MAX_OFFSET)"
+		echo "::error::kernel patch $rel applied with offset $maxoff (> $MAX_OFFSET), likely wrong location: linux-$KVER"
+		printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+		fail=$((fail+1)); break
 	else
 		echo "  [FAIL] $rel"
 		echo "::error::kernel patch failed on linux-$KVER: $rel"
-		echo "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
-		fail=$((fail+1))
+		printf '%s\n' "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
+		fail=$((fail+1)); break
 	fi
 done
 
@@ -81,33 +95,64 @@ if [ "$fail" -gt 0 ]; then
 	exit 1
 fi
 
+check_sym() {
+	sym="$1"
+	if grep -rqF -- "$sym" "$TREE" 2>/dev/null; then
+		return 0
+	fi
+	echo "::error::kernel patch landing check: missing '$sym' in linux-$KVER tree"
+	return 1
+}
+
+echo "== kernel patch landing check"
+LAND_SYMS="sprd_orca_pins_info sprd_orca_attach_chip SIPA_ETH sprd_orca_clk_ids dwc3_pamu3_claim dwc3_pamu3_ep_owned rx_fifo_bytes udx_boot_policy udx710-sy108 sprd,udx710 sy108_poweroff_notify ap-ahb-bus"
+land_fail=0
+for sym in $LAND_SYMS; do
+	check_sym "$sym" || land_fail=$((land_fail+1))
+done
+if [ ! -f "$TREE/arch/arm64/boot/dts/sprd/udx710-sy108.dts" ]; then
+	echo "::error::kernel patch landing check: missing arch/arm64/boot/dts/sprd/udx710-sy108.dts"
+	land_fail=$((land_fail+1))
+fi
+if [ "$land_fail" -gt 0 ]; then
+	echo "::error::$land_fail kernel patch landing check(s) failed on linux-$KVER. 补丁逻辑未完整落地，已阻断编译。"
+	exit 1
+fi
+echo "== landing check OK"
+
 PROCD_MK="$OW/package/system/procd/Makefile"
 PROCD_VER=$(sed -n 's/^PKG_SOURCE_VERSION:= *//p' "$PROCD_MK" 2>/dev/null | head -1)
 P991="$GITHUB_WORKSPACE/scripts/sy108/package/system/procd/patches/991-jail-pidfile-status.patch"
 [ -f "$P991" ] || P991="$(dirname "$OW")/scripts/sy108/package/system/procd/patches/991-jail-pidfile-status.patch"
-if [ -n "$PROCD_VER" ] && [ -f "$P991" ]; then
-	echo "== procd patch check: $PROCD_VER"
-	PWORK=$(mktemp -d) || exit 2
-	curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "$PWORK/procd.tar.gz" \
-		"https://github.com/openwrt/procd/archive/$PROCD_VER.tar.gz" || {
-		echo "::error::procd source download failed" >&2
-		rm -rf "$PWORK"; exit 2
-	}
-	tar -xzf "$PWORK/procd.tar.gz" -C "$PWORK" || { echo "::error::procd extract failed" >&2; rm -rf "$PWORK"; exit 2; }
-	PTREE=$(find "$PWORK" -mindepth 1 -maxdepth 1 -type d | head -1)
-	pout=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 -d "$PTREE" -i "$P991" 2>&1)
-	prc=$?
-	if [ $prc -eq 0 ] && ! echo "$pout" | grep -qiE 'fuzz|offset'; then
-		echo "  [OK]   991-jail-pidfile-status.patch (procd)"
-	elif [ $prc -eq 0 ]; then
-		echo "  [FUZZ] 991-jail-pidfile-status.patch (procd)"
-		echo "::warning::procd patch applied with fuzz/offset: 991-jail-pidfile-status.patch"
-	else
-		echo "  [FAIL] 991-jail-pidfile-status.patch (procd)"
-		echo "::error::procd patch failed: 991-jail-pidfile-status.patch"
-		echo "$pout" | grep -iE 'Hunk|FAILED|can.t find|malformed' | head -12 | sed 's/^/         /'
-		rm -rf "$PWORK"; exit 1
-	fi
-	rm -rf "$PWORK"
+if [ -z "$PROCD_VER" ]; then
+	echo "::error::cannot parse PKG_SOURCE_VERSION from $PROCD_MK for procd patch check"
+	exit 2
 fi
+if [ ! -f "$P991" ]; then
+	echo "::error::procd patch not found: 991-jail-pidfile-status.patch"
+	exit 2
+fi
+echo "== procd patch check: $PROCD_VER"
+PWORK=$(mktemp -d) || exit 2
+curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "$PWORK/procd.tar.gz" \
+	"https://github.com/openwrt/procd/archive/$PROCD_VER.tar.gz" || {
+	echo "::error::procd source download failed" >&2
+	rm -rf "$PWORK"; exit 2
+}
+tar -xzf "$PWORK/procd.tar.gz" -C "$PWORK" || { echo "::error::procd extract failed" >&2; rm -rf "$PWORK"; exit 2; }
+PTREE=$(find "$PWORK" -mindepth 1 -maxdepth 1 -type d | head -1)
+pout=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 -d "$PTREE" -i "$P991" 2>&1)
+prc=$?
+if [ $prc -eq 0 ] && ! echo "$pout" | grep -qiE 'fuzz|offset'; then
+	echo "  [OK]   991-jail-pidfile-status.patch (procd)"
+elif [ $prc -eq 0 ]; then
+	echo "  [FUZZ] 991-jail-pidfile-status.patch (procd)"
+	echo "::warning::procd patch applied with fuzz/offset: 991-jail-pidfile-status.patch"
+else
+	echo "  [FAIL] 991-jail-pidfile-status.patch (procd)"
+	echo "::error::procd patch failed: 991-jail-pidfile-status.patch"
+	echo "$pout" | grep -iE 'Hunk|FAILED|can.t find|malformed' | head -12 | sed 's/^/         /'
+	rm -rf "$PWORK"; exit 1
+fi
+rm -rf "$PWORK"
 exit 0
