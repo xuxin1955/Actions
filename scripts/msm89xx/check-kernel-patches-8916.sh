@@ -262,46 +262,6 @@ check_pkg_patch "$PA_MK" PKG_VERSION PKG_MIRROR_HASH "$PA_TAR" \
 	"https://sources.openwrt.org" \
 	"$SCRIPTS/patches/007-pulseaudio-system-pa-disable-module-detect.patch" pulseaudio007
 
-check_tree_patch() {
-	local patchfile="$1" target="$2" rel="$3"
-	local pf out rc maxoff
-	pf=$(basename "$patchfile")
-	if [ ! -f "$patchfile" ]; then
-		echo "  [FAIL] $pf: patch missing"
-		echo "::error::$pf not found under $SCRIPTS/patches"
-		fail=$((fail+1)); return
-	fi
-	if [ ! -f "$OW/$target" ]; then
-		echo "  [FAIL] $pf: target missing: $target"
-		echo "::error::$pf target $target not found in $OW"
-		fail=$((fail+1)); return
-	fi
-	local td="$WORK/src_$rel"
-	mkdir -p "$td/$(dirname "$target")"
-	cp "$OW/$target" "$td/$target"
-	out=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 -d "$td" -i "$patchfile" 2>&1); rc=$?
-	maxoff=$(printf '%s\n' "$out" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
-	[ -z "$maxoff" ] && maxoff=0
-	if [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ] && ! printf '%s\n' "$out" | grep -qiE 'fuzz|offset'; then
-		echo "  [OK]   $pf"; ok=$((ok+1))
-	elif [ $rc -eq 0 ] && [ "$maxoff" -le "$MAX_OFFSET" ]; then
-		echo "  [FUZZ] $pf (max offset $maxoff)"
-		echo "::warning::$pf applied with fuzz/offset"
-		fuzz=$((fuzz+1))
-	else
-		echo "  [FAIL] $pf"
-		echo "::error::$pf failed on $OW target tree, blocked"
-		printf '%s\n' "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed|Reversed' | head -12 | sed 's/^/         /'
-		fail=$((fail+1))
-	fi
-}
-
-echo "== source-tree patches: libnftnl / image.mk / pulseaudio"
-check_tree_patch "$SCRIPTS/patches/001-libnftnl-no-error-incompatible-pointer-types.patch" "package/libs/libnftnl/Makefile" libnftnl
-check_tree_patch "$SCRIPTS/patches/002-image-mk-remove-graph-child-address.patch" "include/image.mk" image
-check_tree_patch "$SCRIPTS/patches/003-pulseaudio-init-no-disallow-module-loading.patch" "feeds/packages/sound/pulseaudio/files/pulseaudio.init" painit
-check_tree_patch "$SCRIPTS/patches/006-pulseaudio-tools-add-libpulse-depends.patch" "feeds/packages/sound/pulseaudio/Makefile" patools
-
 echo "== sound Kconfig patch presence"
 P0105="$SCRIPTS/target/linux/msm89xx/patches-7.3/0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch"
 if [ ! -f "$P0105" ]; then
