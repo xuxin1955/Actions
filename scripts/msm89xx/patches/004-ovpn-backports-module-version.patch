@@ -1,5 +1,5 @@
---- a/drivers/net/ovpn/main.c	2026-12-04 21:16:46.166728326 +0800
-+++ b/drivers/net/ovpn/main.c	2026-12-04 21:16:46.168728307 +0800
+--- a/drivers/net/ovpn/main.c
++++ b/drivers/net/ovpn/main.c
 @@ -368,4 +368,8 @@
  MODULE_DESCRIPTION("OpenVPN data channel offload (ovpn)");
  MODULE_AUTHOR("Antonio Quartulli <antonio@openvpn.net>");

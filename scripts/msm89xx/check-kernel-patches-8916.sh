@@ -262,6 +262,26 @@ check_pkg_patch "$PA_MK" PKG_VERSION PKG_MIRROR_HASH "$PA_TAR" \
 	"https://sources.openwrt.org" \
 	"$SCRIPTS/patches/007-pulseaudio-system-pa-disable-module-detect.patch" pulseaudio007
 
+
+echo "== package patches: ovpn-dco (openvpn DCO)"
+OVPN_MK="$OW/feeds/packages/kernel/ovpn-dco/Makefile"
+OVV=$(sed -n 's/^PKG_VERSION *:= *//p' "$OVPN_MK" 2>/dev/null | head -1)
+OVPN_TAR="ovpn-backports-$OVV.tar.gz"
+check_pkg_patch "$OVPN_MK" PKG_VERSION PKG_HASH "$OVPN_TAR" \
+	"https://build.openvpn.net/downloads/releases" \
+	"$SCRIPTS/patches/004-ovpn-backports-module-version.patch" ovpn-dco
+
+OVPN_MAIN=$(find "$WORK/ovpn-dco" -path '*/drivers/net/ovpn/main.c' 2>/dev/null | head -1)
+if [ -n "$OVPN_MAIN" ]; then
+	if grep -qF '#ifndef OVPN_MODULE_VERSION' "$OVPN_MAIN"; then
+		echo "  [OK]   ovpn main.c: OVPN_MODULE_VERSION fallback landed"; ok=$((ok+1))
+	else
+		echo "  [FAIL] ovpn main.c: fallback not landed"
+		echo "::error::004 ovpn patch not landed in main.c"
+		fail=$((fail+1))
+	fi
+fi
+
 echo "== sound Kconfig patch presence"
 P0105="$SCRIPTS/target/linux/msm89xx/patches-7.3/0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch"
 if [ ! -f "$P0105" ]; then
