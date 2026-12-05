@@ -325,8 +325,7 @@ jobs:
           echo "- 默认账号: root / 空"
           echo "- 源码: ${{ env.REPO_URL }}"
           echo "- 分支: ${{ env.REPO_BRANCH }}"
-          echo "- 刷机小工具: flash.zip"
-          echo "- 已开启 Bluetooth 功能"
+          echo "- 刷机工具: flash.zip"
           echo ""
           echo "<details>"
           echo "<summary>支持机型</summary>"
@@ -381,7 +380,7 @@ jobs:
             SZ=$(LC_ALL=C du -h "${{ env.FIRMWARE }}/${FN}" | cut -f1)
             U="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${FN}"
             echo ""
-            echo "> 刷机小工具：[\`${FN}\`](${MIRROR}${U})（${SZ}）"
+            echo "> 刷机工具：[\`${FN}\`](${MIRROR}${U})（${SZ}）"
           fi
           echo ""
           echo "原始地址见下方 Assets 列表。"
