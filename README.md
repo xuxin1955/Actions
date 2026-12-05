@@ -9,9 +9,7 @@
 - 系统内执行 dd if=/dev/zero of=/dev/mmcblk0p12 bs=4M sync
 -
 - 强制升级命令
-- 
 - 把固件immortalwrt-msm89xx-msm8916-openstick-jz02v10-squashfs-sysupgrade.bin 推送到tmp目录
-- 
 - 终端ssh登录进去执行以下命令强制刷写固件
 - 
 - cd /tmp
@@ -20,7 +18,6 @@
 - tar -xOf "$F" "${B}kernel" | dd of=/dev/mmcblk0p12 bs=4096 conv=fsync
 - tar -xOf "$F" "${B}root"   | dd of=/dev/mmcblk0p14 bs=4096 conv=fsync
 - sync
--
 - 成功后强制断电上电开机！
 
 
@@ -39,7 +36,7 @@
 - [immortalwrt](https://github.com/immortalwrt/immortalwrt)
 - [lede](https://github.com/coolsnowwolf/lede)
 
-- ## 刷入
+-
 
 - 使用 [AN758x-Stock2UBI](https://github.com/pbs05/an758x-stock2ubi) 备份原厂闪存并安装 UBI 布局。启动镜像和 Web 恢复界面由 [AN758x U-Boot](https://github.com/pbs05/uboot-an758x) 提供。
 
