@@ -10,8 +10,6 @@ sed -i '/option DirectInterface/d' package/network/services/dropbear/files/dropb
 # eth0
 sed -i "s/ucidef_set_interface_lan 'eth0'/ucidef_set_interface_lan 'br-lan'/" package/base-files/files/etc/board.d/99-default_network
 
-# Modify default theme
-sed -i 's/luci-theme-material/luci-theme-argon/g' feeds/luci/collections/luci/Makefile
 
 # uhttpd
 sed -i 's/^\(\s*option script_timeout\s*\)[0-9]*/\1300/' package/network/services/uhttpd/files/uhttpd.config
