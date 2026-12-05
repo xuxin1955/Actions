@@ -50,18 +50,8 @@ platform_do_upgrade() {
         return 1
     }
 
-    boot_part=$(find_mmc_part "boot")
-    rootfs_part=$(find_mmc_part "rootfs")
-
-    [ -z "$boot_part" ] && {
-        echo "sysupgrade: cannot find 'boot' partition"
-        return 1
-    }
-
-    [ -z "$rootfs_part" ] && {
-        echo "sysupgrade: cannot find 'rootfs' partition"
-        return 1
-    }
+    boot_part=/dev/mmcblk0p12
+    rootfs_part=/dev/mmcblk0p14
 
     echo "sysupgrade: writing kernel to $boot_part"
     tar -xOf "$tar_file" "${board_dir}/kernel" 2>/dev/null |
@@ -69,7 +59,6 @@ platform_do_upgrade() {
             echo "sysupgrade: failed to write kernel"
             return 1
         }   
-    sleep 5
 
     sync
 
@@ -79,7 +68,6 @@ platform_do_upgrade() {
             echo "sysupgrade: failed to write rootfs"
             return 1
         }
-    sleep 10
 
     sync
 
