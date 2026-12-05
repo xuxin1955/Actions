@@ -178,8 +178,8 @@ jobs:
         path: |
           /mnt/openwrt/staging_dir/host
           /mnt/openwrt/build_dir/host
-        key: tools-${{ github.run_id }}
-        restore-keys: tools-
+        key: tools-${{ runner.os }}-${{ hashFiles('openwrt/Makefile', 'openwrt/include/toolchain-build.mk', 'openwrt/toolchain/**/Makefile') }}
+        restore-keys: tools-${{ runner.os }}-
 
     - name: Cache toolchain
       uses: actions/cache@v5
@@ -187,8 +187,8 @@ jobs:
         path: |
           /mnt/openwrt/staging_dir/toolchain-*
           /mnt/openwrt/build_dir/toolchain-*
-        key: tc-${{ github.run_id }}
-        restore-keys: tc-
+        key: tc-${{ runner.os }}-${{ hashFiles('openwrt/Makefile', 'openwrt/include/toolchain-build.mk', 'openwrt/toolchain/**/Makefile') }}
+        restore-keys: tc-${{ runner.os }}-
 
     - name: 查看 openwrt 目录
       run: |
