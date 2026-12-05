@@ -308,7 +308,7 @@ else
 	tar --zstd -xf "$AIC_TARP" -C "$WORK/aic8800" || { echo "::error::aic8800 tarball extract failed" >&2; fail=$((fail+1)); }
 	AIC_TREE=$(find "$WORK/aic8800" -mindepth 1 -maxdepth 1 -type d | head -1)
 	# 090 补丁基准是 020-wireless-6.16.patch 打完后的行号(1643)，必须按构建顺序先打 010~080 再打 090
-	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | sort)
+	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | grep -v '090-linux7-fix-in_irq.patch' | sort)
 	apply_group "$AIC_TREE" $AIC_BASE
 	apply_group "$AIC_TREE" "$AIC_PATCH"
 	AIC_RX="$AIC_TREE/src/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c"
