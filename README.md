@@ -20,6 +20,8 @@
 - sync
 - 成功后强制断电上电开机！
 
+- 
+
 
 - 首次刷机下载仓库 flash.zip解压 注意不执行这一步无法开机
 - immortalwrt-msm89xx-msm8916-openstick-jz02v10-squashfs-system.img改名为rootfs.img
