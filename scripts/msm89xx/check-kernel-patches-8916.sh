@@ -282,6 +282,50 @@ if [ -n "$OVPN_MAIN" ]; then
 	fi
 fi
 
+echo "== package patches: aic8800 (in_irq fix, linux-$KVER)"
+AIC_MK="$OW/package/kernel/aic8800/Makefile"
+AIC_PATCH="$SCRIPTS/patches/090-linux7-fix-in_irq.patch"
+AIC_TARP=$(ls "$OW/dl"/aic8800-*.tar.zst 2>/dev/null | head -1)
+if [ ! -f "$AIC_PATCH" ]; then
+	echo "  [FAIL] 090-linux7-fix-in_irq.patch missing under $SCRIPTS/patches"
+	echo "::error::aic8800 090 patch not found, 7.3.7 in_irq build will break"
+	fail=$((fail+1))
+elif [ -z "$AIC_TARP" ] || [ ! -f "$AIC_TARP" ]; then
+	echo "  [FAIL] aic8800 source tarball not found in dl/"
+	echo "::error::aic8800 tarball missing, cannot verify 090 patch"
+	fail=$((fail+1))
+else
+	AIC_HASH=$(sed -n 's/^PKG_MIRROR_HASH *:= *//p' "$AIC_MK" 2>/dev/null | head -1)
+	if [ -n "$AIC_HASH" ]; then
+		aic_actual=$(sha256sum "$AIC_TARP" | awk '{print $1}')
+		if [ "$aic_actual" != "$AIC_HASH" ]; then
+			echo "  [FAIL] aic8800 tarball hash mismatch"
+			echo "::error::aic8800 tarball hash mismatch: expected $AIC_HASH got $aic_actual"
+			fail=$((fail+1))
+		fi
+	fi
+	mkdir -p "$WORK/aic8800"
+	tar --zstd -xf "$AIC_TARP" -C "$WORK/aic8800" || { echo "::error::aic8800 tarball extract failed" >&2; fail=$((fail+1)); }
+	AIC_TREE=$(find "$WORK/aic8800" -mindepth 1 -maxdepth 1 -type d | head -1)
+	# 090 补丁基准是 020-wireless-6.16.patch 打完后的行号(1643)，必须按构建顺序先打 010~080 再打 090
+	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | sort)
+	apply_group "$AIC_TREE" $AIC_BASE
+	apply_group "$AIC_TREE" "$AIC_PATCH"
+	AIC_RX="$AIC_TREE/src/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c"
+	if [ -f "$AIC_RX" ]; then
+		if grep -qF 'in_irq' "$AIC_RX"; then
+			echo "  [FAIL] aic8800 rwnx_rx.c: in_irq still present after 090 patch"
+			echo "::error::aic8800 090 patch did not remove in_irq, 7.3.7 build will break"
+			fail=$((fail+1))
+		else
+			echo "  [OK]   aic8800 rwnx_rx.c: in_irq removed by 090 patch"; ok=$((ok+1))
+		fi
+	else
+		echo "  [FAIL] aic8800 rwnx_rx.c not found in tarball"
+		fail=$((fail+1))
+	fi
+fi
+
 echo "== sound Kconfig patch presence"
 P0105="$SCRIPTS/target/linux/msm89xx/patches-7.3/0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch"
 if [ ! -f "$P0105" ]; then

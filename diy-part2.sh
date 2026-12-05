@@ -44,6 +44,8 @@ cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/007-pulseaudio-system-pa-disable-m
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/004-ovpn-backports-module-version.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/kernel/ovpn-dco/patches/004-ovpn-backports-module-version.patch"
 
+cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/090-linux7-fix-in_irq.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/090-linux7-fix-in_irq.patch"
+
 patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/006-pulseaudio-tools-add-libpulse-depends.patch" || {
 	echo "::error::006 pulseaudio-tools libpulse depends patch failed"
 	exit 1
