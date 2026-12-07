@@ -343,11 +343,11 @@ jobs:
           echo ""
           echo "**USB 网络驱动**"
           echo ""
-          grep -hE '^kmod-usb-net' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $1}' | sort -u | sed 's/^/- /' || true
+          grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' || true
           echo ""
           echo "**USB 无线网卡**"
           echo ""
-          grep -hE '^kmod-(aic8800|ath9k-htc|ath10k|mt7601u|mt76x[02]u|mt7615e|mt7663u|mt7921u|rtl8188eu|rtl8192cu|rtl8811au|rtl8812au|rtl8821au|r8188eu|zd1211rw|carl9170|p54usb)' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $1}' | sort -u | sed 's/^/- /' || true
+          grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' || true
           echo ""
           echo "</details>"
           echo ""
