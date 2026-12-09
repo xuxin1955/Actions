@@ -95,18 +95,15 @@ jobs:
         python3 -m pip install --upgrade pip setuptools wheel
         python3 -m pip install Unidecode
 
-    - name: Clone source code
+    - name: Clone
       working-directory: /mnt
       run: |
         df -hT $PWD
         git clone $REPO_URL -b $REPO_BRANCH openwrt
         ln -sf /mnt/openwrt $GITHUB_WORKSPACE/openwrt
-        echo "===== 源码最近更新 (最后 10 条) ====="
-        git -C /mnt/openwrt log -10 --oneline --no-merges
-        echo "===== generic 补丁目录 ====="
-        ls -d /mnt/openwrt/target/linux/generic/hack-* 2>/dev/null || true
+        
 
-    - name: Load custom DIY_P1_SH
+    - name: DIY_P1_SH
       run: |
         [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
         chmod +x $DIY_P1_SH
@@ -118,22 +115,13 @@ jobs:
         cd openwrt
         ./scripts/feeds update -a
 
-        echo "📌 Local packages feed:"
-        git -C feeds/packages log -1 --format="%H %ci %s"
-
-        echo "📌 Actual remote of feeds/packages:"
-        git -C feeds/packages remote get-url origin
-
-        echo "📌 Remote HEAD actually used:"
-        git -C feeds/packages ls-remote HEAD || true
-
     - name: Install feeds
       run: |
         cd openwrt
         ./scripts/feeds install -a -f
 
 
-    - name: Load custom DIY_P2_SH
+    - name: DIY_P2_SH
       run: |
         cp $BASE_CONFIG openwrt/.config
         chmod +x $DIY_P2_SH
@@ -171,24 +159,6 @@ jobs:
       run: |
         cd openwrt
         make defconfig V=s
-
-    - name: Cache host tools
-      uses: actions/cache@v5
-      with:
-        path: |
-          /mnt/openwrt/staging_dir/host
-          /mnt/openwrt/build_dir/host
-        key: tools-${{ runner.os }}-${{ hashFiles('openwrt/Makefile', 'openwrt/include/toolchain-build.mk', 'openwrt/toolchain/**/Makefile') }}
-        restore-keys: tools-${{ runner.os }}-
-
-    - name: Cache toolchain
-      uses: actions/cache@v5
-      with:
-        path: |
-          /mnt/openwrt/staging_dir/toolchain-*
-          /mnt/openwrt/build_dir/toolchain-*
-        key: tc-${{ runner.os }}-${{ hashFiles('openwrt/Makefile', 'openwrt/include/toolchain-build.mk', 'openwrt/toolchain/**/Makefile') }}
-        restore-keys: tc-${{ runner.os }}-
 
     - name: 查看 openwrt 目录
       run: |
