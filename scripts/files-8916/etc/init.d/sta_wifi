@@ -13,9 +13,11 @@ start_service() {
 		LOOP=10
 		SETTLE=25
 		OBSERVE=30
-		PROBEIV=300
+		PROBEIV=180
 		PROBEWAIT=60
-		HEALIV=60
+		PROBEMINRSSI=-85
+		HEALIV=20
+		APWAIT=20
 
 		mkdir -p "$RUN"
 		lg() {
@@ -89,38 +91,64 @@ start_service() {
 			iw dev 2>/dev/null | awk "\$1 == \"Interface\" { n = \$2 } \$1 == \"type\" && \$2 == \"managed\" { print n; exit }"
 		}
 		sconn() {
-			iw dev "$1" link 2>/dev/null | grep -q "Connected to"
+			[ -n "$1" ] && iw dev "$1" link 2>/dev/null | grep -q "Connected to"
 		}
 		hok() {
 			pidof hostapd >/dev/null 2>&1 && return 0
 			pidof wpad >/dev/null 2>&1 && return 0
 			return 1
 		}
-		aok() {
+
+		ap_ifname() {
+			local WN s D IFN dd nn tt
 			WN=$(ubus call network.wireless status 2>/dev/null)
-			C=0
+			for s in $(ap_list); do
+				D=$(uci -q get "wireless.$s.device")
+				[ -n "$D" ] || continue
+				IFN=$(printf "%s" "$WN" | jget "@.$D.interfaces[@.section=\"$s\"].ifname")
+				if [ -n "$IFN" ] && [ -d "/sys/class/net/$IFN" ]; then
+					echo "$IFN"; return 0
+				fi
+			done
+			for dd in /sys/class/net/*; do
+				[ -e "$dd" ] || continue
+				nn=${dd##*/}
+				tt=$(iw dev "$nn" info 2>/dev/null | awk "\$1 == \"type\" {print \$2}")
+				if [ "$tt" = "AP" ]; then
+					echo "$nn"; return 0
+				fi
+			done
+			return 1
+		}
+
+		aok() {
+			local WN C=0 s D IFN upstate op
+			WN=$(ubus call network.wireless status 2>/dev/null)
 			for s in $(ap_list); do
 				[ "$(uci -q get "wireless.$s.disabled")" = "1" ] && continue
 				D=$(uci -q get "wireless.$s.device")
 				IFN=""
-				[ -n "$D" ] && IFN=$(printf "%s" "$WN" | jget "@.$D.interfaces[@.section=\"$s\"].ifname")
+				if [ -n "$D" ]; then
+					IFN=$(printf "%s" "$WN" | jget "@.$D.interfaces[@.section=\"$s\"].ifname")
+				fi
 				if [ -z "$IFN" ] || [ ! -d "/sys/class/net/$IFN" ]; then
-					IFN=""
-					for d in /sys/class/net/*-ap*; do
-						[ -e "$d" ] || continue
-						IFN="${d##*/}"
-						break
-					done
+					IFN=$(ap_ifname)
 				fi
 				[ -n "$IFN" ] || return 1
-				case "$(cat "/sys/class/net/$IFN/operstate" 2>/dev/null)" in
-				up | dormant) ;;
-				*) return 1 ;;
+				upstate=""
+				[ -n "$D" ] && upstate=$(printf "%s" "$WN" | jget "@.$D.interfaces[@.section=\"$s\"].up")
+				op=$(cat "/sys/class/net/$IFN/operstate" 2>/dev/null)
+				if [ "$upstate" = "true" ]; then
+					C=$((C + 1)); continue
+				fi
+				case "$op" in
+				up | dormant) C=$((C + 1)); continue ;;
 				esac
-				C=$((C + 1))
+				return 1
 			done
 			[ "$C" -gt 0 ]
 		}
+
 		wup() {
 			if [ "$MULTI" = "1" ]; then
 				timeout 45 wifi up >/dev/null 2>&1
@@ -128,67 +156,129 @@ start_service() {
 				timeout 45 wifi up "$DEV" >/dev/null 2>&1
 			fi
 		}
-		apkick() {
+		radio_down() {
 			if [ "$MULTI" = "1" ]; then
-				timeout 45 wifi up >/dev/null 2>&1
+				timeout 30 wifi down >/dev/null 2>&1
 			else
-				ubus call network.wireless up "{\"device\":\"$DEV\"}" >/dev/null 2>&1
+				ubus call network.wireless down "{\"device\":\"$DEV\"}" >/dev/null 2>&1
+				timeout 30 wifi down "$DEV" >/dev/null 2>&1
 			fi
-			AK=0
-			while [ "$AK" -lt 14 ]; do
-				aok && return 0
-				AK=$((AK + 1))
-				sleep 1
-			done
-			timeout 45 wifi reload >/dev/null 2>&1
-			AK=0
-			while [ "$AK" -lt 12 ]; do
-				aok && return 0
-				AK=$((AK + 1))
-				sleep 1
-			done
-			wup
-			sleep 8
 		}
+		drop_wl_procs() {
+			killall hostapd wpa_supplicant wpad 2>/dev/null
+			sleep 1
+			killall -9 hostapd wpa_supplicant wpad 2>/dev/null
+			local d p cmd
+			for d in /proc/[0-9]*; do
+				p=${d##*/}
+				[ -r "$d/cmdline" ] || continue
+				cmd=$(tr "\0" " " < "$d/cmdline")
+				case "$cmd" in
+				*ujail*hostapd*|*ujail*wpa_supplicant*) kill "$p" 2>/dev/null ;;
+				esac
+			done
+			sleep 1
+			for d in /proc/[0-9]*; do
+				p=${d##*/}
+				[ -r "$d/cmdline" ] || continue
+				cmd=$(tr "\0" " " < "$d/cmdline")
+				case "$cmd" in
+				*ujail*hostapd*|*ujail*wpa_supplicant*) kill -9 "$p" 2>/dev/null ;;
+				esac
+			done
+			sleep 2
+		}
+
 		aheal() {
 			case "$1" in
 			1)
-				lg "ap L1 reload"
+				lg "ap L1: down reload up"
+				radio_down
+				sleep 2
 				timeout 45 wifi reload >/dev/null 2>&1
-				AK=0
-				while [ "$AK" -lt 10 ]; do
-					aok && return 0
-					AK=$((AK + 1))
-					sleep 1
-				done
-				;;
-			2)
-				lg "ap L2 wifi up"
 				wup
 				AK=0
 				while [ "$AK" -lt 15 ]; do
 					aok && return 0
-					AK=$((AK + 1))
-					sleep 1
+					AK=$((AK + 1)); sleep 1
+				done
+				;;
+			2)
+				lg "ap L2: drop wl procs, reload up"
+				radio_down
+				sleep 2
+				drop_wl_procs
+				timeout 45 wifi reload >/dev/null 2>&1
+				wup
+				AK=0
+				while [ "$AK" -lt 20 ]; do
+					aok && return 0
+					AK=$((AK + 1)); sleep 1
 				done
 				;;
 			3)
-				lg "ap L3 wifi up + long settle"
+				lg "ap L3: network restart rebuild"
+				radio_down
+				sleep 2
+				/etc/init.d/network restart >/dev/null 2>&1
+				sleep 3
 				wup
 				AK=0
 				while [ "$AK" -lt 30 ]; do
 					aok && return 0
-					AK=$((AK + 1))
-					sleep 1
+					AK=$((AK + 1)); sleep 1
 				done
 				;;
 			esac
 			return 1
 		}
+
+		ap_ensure() {
+			local level k
+			for level in 1 2 3; do
+				case "$level" in
+				1)
+					lg "ap-ensure L1: down reload up"
+					radio_down
+					sleep 2
+					timeout 45 wifi reload >/dev/null 2>&1
+					wup
+					;;
+				2)
+					lg "ap-ensure L2: drop wl procs, reload up"
+					radio_down
+					sleep 2
+					drop_wl_procs
+					timeout 45 wifi reload >/dev/null 2>&1
+					wup
+					;;
+				3)
+					lg "ap-ensure L3: network restart rebuild"
+					radio_down
+					sleep 2
+					/etc/init.d/network restart >/dev/null 2>&1
+					sleep 3
+					wup
+					;;
+				esac
+				k=0
+				while [ "$k" -lt "$APWAIT" ]; do
+					if aok; then
+						lg "ap-ensure ready at level $level (${k}s)"
+						return 0
+					fi
+					k=$((k + 1)); sleep 1
+				done
+				lg "ap-ensure level $level not ready"
+			done
+			lg "ap-ensure FAILED: ap still down after L1-L3, will retry next cycle"
+			return 1
+		}
+
 		reassoc() {
 			[ -n "$1" ] || return 1
 			if command -v wpa_cli >/dev/null 2>&1; then
-				wpa_cli -i "$1" reassociate >/dev/null 2>&1 && return 0
+				wpa_cli -i "$1" reassoc >/dev/null 2>&1 && return 0
 			fi
 			N=$(uci -q get "wireless.$2.network" 2>/dev/null)
 			[ -n "$N" ] || return 1
@@ -197,37 +287,118 @@ start_service() {
 			ubus call network.interface."$N" up >/dev/null 2>&1
 			return 0
 		}
+
+		scan_iface() {
+			local n t d
+			n=$(sif)
+			[ -n "$n" ] && { echo "$n"; return 0; }
+			for d in /sys/class/net/*; do
+				[ -e "$d" ] || continue
+				n=${d##*/}
+				case "$n" in lo|br-*|bridge|tun*|tap*|eth*|wan|lan|dbg*) continue ;; esac
+				t=$(iw dev "$n" info 2>/dev/null | awk "\$1 == \"type\" {print \$2}")
+				[ -n "$t" ] && { echo "$n"; return 0; }
+			done
+			return 1
+		}
+
+		upstream_seen() {
+			local IFN RES N idx ssid bssid sig match target_ssid target_bssid hitany s
+			IFN=$(scan_iface)
+			if [ -z "$IFN" ]; then
+				lg "probe: no wireless iface to scan"
+				return 2
+			fi
+			RES=$(ubus call iwinfo scan "{\"device\":\"$IFN\"}" 2>/dev/null)
+			if [ -z "$RES" ]; then
+				lg "probe: scan on $IFN returned empty"
+				return 2
+			fi
+			N=$(printf "%s" "$RES" | jsonfilter -e "@.results[*].bssid" 2>/dev/null | wc -l)
+			hitany=0
+			for s in $(sta_list); do
+				target_ssid=$(uci -q get "wireless.$s.ssid")
+				target_bssid=$(uci -q get "wireless.$s.bssid")
+				[ -z "$target_ssid" ] && [ -z "$target_bssid" ] && continue
+				target_bssid=$(printf "%s" "$target_bssid" | tr "A-F" "a-f")
+				idx=0
+				while [ "$idx" -lt "$N" ]; do
+					ssid=$(printf "%s" "$RES" | jsonfilter -e "@.results[$idx].ssid" 2>/dev/null)
+					bssid=$(printf "%s" "$RES" | jsonfilter -e "@.results[$idx].bssid" 2>/dev/null)
+					sig=$(printf "%s" "$RES" | jsonfilter -e "@.results[$idx].signal" 2>/dev/null)
+					bssid=$(printf "%s" "$bssid" | tr "A-F" "a-f")
+					match=0
+					if [ -n "$target_bssid" ]; then
+						[ "$bssid" = "$target_bssid" ] && match=1
+					else
+						[ "$ssid" = "$target_ssid" ] && match=1
+					fi
+					if [ "$match" = 1 ]; then
+						if [ -n "$sig" ] && [ "$sig" -lt "$PROBEMINRSSI" ]; then
+							lg "probe: upstream $bssid weak ${sig}dBm < $PROBEMINRSSI, ignore"
+						else
+							lg "probe: upstream hit ssid=${ssid:-hidden} bssid=$bssid sig=${sig:-?}dBm"
+							hitany=1
+						fi
+					fi
+					idx=$((idx + 1))
+				done
+			done
+			[ "$hitany" = "1" ] && return 0
+			return 1
+		}
+
+		try_assoc() {
+			local TRY="$1" i SI OKP s
+			for s in $TRY; do ifon "$s"; done
+			wup
+			i=0
+			OKP=0
+			while [ "$i" -lt "$PROBEWAIT" ]; do
+				SI=$(sif)
+				[ -n "$SI" ] && sconn "$SI" && { OKP=1; break; }
+				i=$((i + 1)); sleep 1
+			done
+			[ "$OKP" = "1" ]
+		}
+
+		assoc_fail_back() {
+			local TRY="$1"
+			for s in $TRY; do ifoff "$s"; done
+			uci commit wireless 2>/dev/null
+			sync
+			aok || ap_ensure
+			mark fb "$(now)"
+		}
+
 		fb_enter() {
+			[ -z "$(ap_list)" ] && { lg "fb: no ap section, sta-only, skip fallback"; return 0; }
 			fallbackon=1
+			local s
 			for s in $(sta_list); do
 				[ "$(uci -q get "wireless.$s.disabled")" = "1" ] && continue
 				ifoff "$s"
 				uci set "wireless.$s.fboff=1" 2>/dev/null
-				uci commit wireless 2>/dev/null
-				sync
 				lg "fallback: sta $s off (script)"
 			done
-			if [ "$MULTI" != "1" ]; then
-				CH=$(stamp chan)
-				APCH=$(uci -q get "wireless.$DEV.channel")
-				if [ "$CH" != "0" ] && [ -n "$APCH" ] && [ "$APCH" != "$CH" ]; then
-					uci set "wireless.$DEV.channel=$CH"
-					uci commit wireless 2>/dev/null
-					sync
-					lg "fallback: ap channel locked $APCH -> $CH"
+			for s in $(ap_list); do
+				if [ "$(uci -q get "wireless.$s.disabled")" = "1" ]; then
+					ifon "$s"
+					lg "fallback: ap $s was disabled, re-enable"
 				fi
-			fi
+			done
+			uci commit wireless 2>/dev/null
+			sync
 			rm -f "$RUN/sta.down"
 			mark fb "$(now)"
-			wup
-			lg "fallback: ap-only on"
+			lg "fallback: tear down sta residual, bring ap up"
+			ap_ensure
 		}
 
 		i=0
 		while [ "$i" -lt 20 ]; do
 			ubus list network.wireless >/dev/null 2>&1 && break
-			i=$((i + 1))
-			sleep 1
+			i=$((i + 1)); sleep 1
 		done
 		ASPANY=$(pick ap)
 		STANY=$(pick sta)
@@ -251,9 +422,18 @@ start_service() {
 			[ "$(uci -q get "wireless.$s.disabled")" = "1" ] && [ "$(uci -q get "wireless.$s.fboff")" = "1" ] && FBS="$FBS $s"
 		done
 		if [ -n "$FBS" ]; then
-			fallbackon=1
-			STA_ON=0
-			lg "boot: script-disabled sta:${FBS}, fallback until probe"
+			if [ -n "$(ap_list)" ]; then
+				fallbackon=1
+				STA_ON=0
+				lg "boot: script-disabled sta:${FBS}, fallback until probe"
+			else
+				for s in $FBS; do
+					uci delete "wireless.$s.fboff" 2>/dev/null
+				done
+				uci commit wireless 2>/dev/null
+				sync
+				lg "boot: sta-only, clear stale fboff:${FBS}"
+			fi
 		fi
 		if [ -f "$G" ]; then
 			GS=$(cat "$G" 2>/dev/null)
@@ -283,16 +463,19 @@ start_service() {
 			while [ "$i" -lt "$SETTLE" ]; do
 				SI=$(sif)
 				[ -n "$SI" ] && sconn "$SI" && { lg "boot: sta ok after ${i}s"; break; }
-				i=$((i + 1))
-				sleep 1
+				i=$((i + 1)); sleep 1
 			done
 			SI=$(sif)
-			[ -n "$SI" ] && sconn "$SI" || lg "boot: step2 sta timeout ${SETTLE}s"
-			ifon "$ASP"
 			rm -f "$G"
-			sync
-			lg "boot: step3 ap on"
-			apkick
+			if [ -n "$SI" ] && sconn "$SI"; then
+				ifon "$ASP"
+				sync
+				lg "boot: step3 ap on"
+				ap_ensure
+			else
+				lg "boot: sta timeout ${SETTLE}s, enter fallback directly"
+				fb_enter
+			fi
 		elif [ "$STA_ON" = "1" ]; then
 			lg "boot: step1 sta only"
 			timeout 45 wifi up "$DEV" >/dev/null 2>&1
@@ -304,8 +487,7 @@ start_service() {
 			i=0
 			while [ "$i" -lt 20 ]; do
 				aok && { lg "boot: ap ready after ${i}x2s"; break; }
-				i=$((i + 1))
-				sleep 2
+				i=$((i + 1)); sleep 2
 			done
 			aok || lg "boot: ap not ready, enter loop"
 		fi
@@ -314,14 +496,23 @@ start_service() {
 		apstage=0
 
 		while :; do
+			AP_CFG=0
 			AP_ON=0
 			STA_ON=0
+			[ -n "$(ap_list)" ] && AP_CFG=1
 			[ -n "$(pickon ap)" ] && AP_ON=1
 			[ -n "$(pickon sta)" ] && STA_ON=1
 
-			if [ "$AP_ON" = "1" ] && ! aok; then
+			GUARD_AP=0
+			if [ "$fallbackon" = "1" ]; then
+				[ "$AP_CFG" = "1" ] && GUARD_AP=1
+			else
+				[ "$AP_ON" = "1" ] && GUARD_AP=1
+			fi
+
+			if [ "$GUARD_AP" = "1" ] && ! aok; then
 				apfail=$((apfail + 1))
-				[ "$apfail" -eq 1 ] && lg "ap bad if=$(ls /sys/class/net | grep -m1 -- "-ap") hd=$(hok && echo 1 || echo 0)"
+				[ "$apfail" -eq 1 ] && lg "ap bad if=$(ap_ifname 2>/dev/null) hok=$(hok && echo 1 || echo 0)"
 				if [ "$apfail" -ge 2 ]; then
 					apfail=0
 					apstage=$((apstage + 1))
@@ -331,12 +522,14 @@ start_service() {
 					if aok; then
 						lg "ap healed stage=$ASTAGE"
 						apstage=0
+					else
+						lg "ap heal stage=$ASTAGE still down"
 					fi
 				fi
 				sleep "$HEALIV"
 				continue
 			fi
-			[ "$AP_ON" = "1" ] && {
+			[ "$GUARD_AP" = "1" ] && {
 				apfail=0
 				apstage=0
 			}
@@ -355,12 +548,10 @@ start_service() {
 				fi
 				EL=$(( $(now) - $(stamp fb) ))
 				if [ "$EL" -ge "$PROBEIV" ]; then
-					lg "probe: sta try (last fail ${EL}s ago)"
 					TRY=""
 					for s in $(sta_list); do
 						[ "$(uci -q get "wireless.$s.fboff")" = "1" ] || continue
 						TRY="$TRY $s"
-						ifon "$s"
 					done
 					if [ -z "$TRY" ]; then
 						lg "probe: no script-disabled sta left, resume normal"
@@ -368,58 +559,59 @@ start_service() {
 						sleep "$LOOP"
 						continue
 					fi
-					wup
-					i=0
-					OKP=0
-					while [ "$i" -lt "$PROBEWAIT" ]; do
-						SI=$(sif)
-						[ -n "$SI" ] && sconn "$SI" && { OKP=1; break; }
-						i=$((i + 1))
-						sleep 1
-					done
-					if [ "$OKP" = "1" ]; then
-						lg "probe: sta back after ${i}s, resume normal"
-						fallbackon=0
-						for s in $TRY; do
-							uci delete "wireless.$s.fboff" 2>/dev/null
-						done
-						uci commit wireless 2>/dev/null
-						sync
+					upstream_seen
+					SCANRC=$?
+					if [ "$SCANRC" = "0" ]; then
+						lg "probe: upstream present, bring sta up"
+						if try_assoc "$TRY"; then
+							lg "probe: sta back, resume normal"
+							fallbackon=0
+							for s in $TRY; do
+								uci delete "wireless.$s.fboff" 2>/dev/null
+							done
+							uci commit wireless 2>/dev/null
+							sync
+						else
+							lg "probe: seen but assoc fail ${PROBEWAIT}s, back to ap-only"
+							assoc_fail_back "$TRY"
+						fi
+					elif [ "$SCANRC" = "2" ]; then
+						lg "probe: scan unavailable, fallback to blind assoc"
+						if try_assoc "$TRY"; then
+							fallbackon=0
+							for s in $TRY; do
+								uci delete "wireless.$s.fboff" 2>/dev/null
+							done
+							uci commit wireless 2>/dev/null
+							sync
+							lg "probe: blind assoc ok, resume normal"
+						else
+							lg "probe: blind assoc fail, back to ap-only"
+							assoc_fail_back "$TRY"
+						fi
 					else
-						lg "probe: fail after ${PROBEWAIT}s, back to ap-only"
-						for s in $TRY; do
-							ifoff "$s"
-						done
-						wup
-						mark fb "$(now)"
+						lg "probe: upstream not seen, keep sta off"
 					fi
 				fi
 				sleep "$LOOP"
 				continue
 			fi
 
-			if [ "$STA_ON" = "1" ]; then
+			if [ "$STA_ON" = "1" ] && [ "$AP_CFG" = "1" ]; then
 				SI=$(sif)
 				if [ -n "$SI" ] && sconn "$SI"; then
-					CF=$(iw dev "$SI" link 2>/dev/null | sed -n "s/.*freq: *\([0-9][0-9]*\).*/\1/p" | head -n 1)
-					if [ -n "$CF" ]; then
-						if [ "$CF" -gt 48000 ]; then
-							mark chan "$(( (CF - 5000) / 5 ))"
-						else
-							mark chan "$(( (CF - 2407) / 5 ))"
-						fi
-					fi
 					rm -f "$RUN/sta.down"
 				else
 					if [ ! -f "$RUN/sta.down" ]; then
 						touch "$RUN/sta.down"
 						mark down "$(now)"
-						lg "sta disconnected, reassoc"
+						lg "sta disconnected if=${SI:-none}, reassoc"
 						reassoc "$SI" "$STP"
+						[ -z "$SI" ] && wup
 					fi
 					DS=$(( $(now) - $(stamp down) ))
 					if [ "$DS" -ge "$OBSERVE" ]; then
-						lg "sta down ${DS}s > ${OBSERVE}s, enter fallback"
+						lg "sta down ${DS}s >= ${OBSERVE}s, enter fallback"
 						fb_enter
 					fi
 				fi
