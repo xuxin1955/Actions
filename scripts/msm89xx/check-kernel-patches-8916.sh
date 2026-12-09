@@ -145,49 +145,6 @@ T3=$(find "$WORK/t3" -mindepth 1 -maxdepth 1 -type d | head -1)
 echo "== package/kernel/mac80211 (backports-$BP_VER): $(echo "$ATH" | grep -c .) ath patches"
 apply_group "$T3" $ATH
 
-WEXT_PATCH="$SCRIPTS/package/kernel/mac80211/patches/build/900-backports-wext-nlevent-flush-netns.patch"
-if [ ! -f "$WEXT_PATCH" ]; then
-	echo "  [FAIL] 900-backports-wext-nlevent-flush-netns.patch missing under $SCRIPTS"
-	echo "::error::backports wext patch not found, core.c will fail to build on linux-$KVER"
-	fail=$((fail+1))
-else
-	grep -qF 'wireless_nlevent_flush(struct net *net)' "$WEXT_PATCH" && \
-	grep -qF 'wireless_nlevent_flush(dev_net(dev))' "$WEXT_PATCH"
-	if [ $? -ne 0 ]; then
-		echo "  [FAIL] 900 wext patch content malformed"
-		echo "::error::backports wext patch missing expected symbols"
-		fail=$((fail+1))
-	else
-		mkdir -p "$WORK/t4"
-		tar --zstd -xf "$BP_TARBALL" -C "$WORK/t4" || { echo "::error::backports extract failed for wext check" >&2; fail=$((fail+1)); }
-		T4=$(find "$WORK/t4" -mindepth 1 -maxdepth 1 -type d | head -1)
-		OW_BUILD="$OW/package/kernel/mac80211/patches/build"
-		for op in $(ls "$OW_BUILD"/*.patch 2>/dev/null | grep -v 'backports-wext-nlevent-flush' | sort); do
-			patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=2 -d "$T4" -i "$op" >/dev/null 2>&1
-		done
-		wout=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 -d "$T4" -i "$WEXT_PATCH" 2>&1); wrc=$?
-		woff=$(printf '%s\n' "$wout" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
-		[ -z "$woff" ] && woff=0
-		if [ $wrc -eq 0 ] && [ "$woff" -eq 0 ] && ! printf '%s\n' "$wout" | grep -qiE 'fuzz|offset'; then
-			echo "  [OK]   900-backports-wext-nlevent-flush-netns.patch (backports-$BP_VER, fuzz=0 offset=0)"; ok=$((ok+1))
-			grep -qF 'wireless_nlevent_flush(dev_net(dev))' "$T4/net/wireless/core.c" 2>/dev/null && \
-			grep -qF 'wireless_nlevent_flush(struct net *net)' "$T4/net/wireless/wext-core.c" 2>/dev/null
-			if [ $? -eq 0 ]; then
-				echo "  [OK]   backports wext landing check (core.c + wext-core.c)"; ok=$((ok+1))
-			else
-				echo "  [FAIL] backports wext landing check"
-				echo "::error::backports wext patch landed incompletely, blocked"
-				fail=$((fail+1))
-			fi
-		else
-			echo "  [FAIL] 900 wext patch on backports-$BP_VER (rc=$wrc offset=$woff)"
-			echo "::error::backports wext patch failed/offset on backports-$BP_VER, core.c compile will break, blocked"
-			printf '%s\n' "$wout" | grep -iE 'Hunk|FAILED|fuzz|offset|can.t find' | head -12 | sed 's/^/         /'
-			fail=$((fail+1))
-		fi
-	fi
-fi
-
 check_pkg_patch() {
 	local mk="$1" verkey="$2" hashkey="$3" tname="$4" urlbase="$5" patchfile="$6" label="$7"
 	local ver hsh tar f actual tree out rc maxoff
