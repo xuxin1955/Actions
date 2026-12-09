@@ -33,6 +33,8 @@ env:
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
+  LK2ND_REPO: https://github.com/msm8916-mainline/lk2nd.git
+  QTESTSIGN_REPO: https://github.com/msm8916-mainline/qtestsign.git
 
 jobs:
   build:
@@ -94,6 +96,11 @@ jobs:
       run: |
         python3 -m pip install --upgrade pip setuptools wheel
         python3 -m pip install Unidecode
+
+    - name: Bootloader build deps
+      run: |
+        sudo -E apt-get -y install --no-install-recommends \
+          gcc-arm-none-eabi device-tree-compiler libfdt-dev python3-cryptography
 
     - name: Clone
       working-directory: /mnt
@@ -264,6 +271,58 @@ jobs:
               version.buildinfo
       shell: bash
 
+    - name: Build bootloader (lk2nd + qtestsign)
+      id: bootloader
+      working-directory: /mnt
+      continue-on-error: true
+      run: |
+        set -e
+        rm -rf bootloader && mkdir bootloader && cd bootloader
+        git clone --depth 1 "$LK2ND_REPO" lk2nd
+        git clone --depth 1 "$QTESTSIGN_REPO" qtestsign
+        cd lk2nd
+        echo 'DEFINES += USE_TARGET_HS200_CAPS=1' >> project/lk1st-msm8916.mk
+        make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- \
+          LK2ND_BUNDLE_DTB=msm8916-512mb-mtp.dtb lk1st-msm8916
+        make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk2nd-msm8916
+        cd ..
+        mkdir -p out
+        python3 qtestsign/qtestsign.py aboot \
+          lk2nd/build-lk1st-msm8916/emmc_appsboot.mbn -o out/aboot.bin
+        cp lk2nd/build-lk2nd-msm8916/lk2nd.img out/lk2nd.img
+        file out/aboot.bin | grep -q 'ELF 32-bit'
+        file out/lk2nd.img | grep -q 'Android bootimg'
+        echo "===== bootloader built ====="
+        ls -lh out/
+        touch out/.build_ok
+      shell: bash
+
+    - name: Pack bootloader into flash.zip
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      run: |
+        set -e
+        SRC="$GITHUB_WORKSPACE/scripts/flash.zip"
+        DST="${{ env.FIRMWARE }}/flash.zip"
+        BOOT="/mnt/bootloader/out"
+        if [ ! -f "$SRC" ]; then
+          echo "::warning::仓库内 scripts/flash.zip 不存在，跳过 bootloader 打包"
+          exit 0
+        fi
+        TMP=$(mktemp -d)
+        unzip -q "$SRC" -d "$TMP"
+        if [ -f "$BOOT/.build_ok" ] && [ -s "$BOOT/aboot.bin" ] && [ -s "$BOOT/lk2nd.img" ]; then
+          cp -f "$BOOT/aboot.bin" "$TMP/aboot.bin"
+          cp -f "$BOOT/lk2nd.img" "$TMP/lk2nd.img"
+          echo "flash.zip 使用本次新编译的 aboot.bin / lk2nd.img"
+        else
+          echo "::warning::bootloader 未成功编译或未通过校验，flash.zip 沿用仓库内置版本"
+        fi
+        (cd "$TMP" && zip -q -r "$DST" .)
+        rm -rf "$TMP"
+        ls -lh "$DST"
+        unzip -l "$DST" | grep -E 'aboot.bin|lk2nd.img'
+      shell: bash
+
     - name: Upload firmware directory
       uses: actions/upload-artifact@main
       if: steps.organize.outputs.status == 'success' && !cancelled()
@@ -282,7 +341,7 @@ jobs:
         NAME="MSM8916-$(date +%Y.%m.%d-%H%M)"
         { echo "release_tag=$TAG"; echo "release_name=$NAME"; } >> $GITHUB_OUTPUT
 
-        cp -f "$GITHUB_WORKSPACE/scripts/flash.zip" "${{ env.FIRMWARE }}/flash.zip" 2>/dev/null || true
+        [ -f "${{ env.FIRMWARE }}/flash.zip" ] || cp -f "$GITHUB_WORKSPACE/scripts/flash.zip" "${{ env.FIRMWARE }}/flash.zip" 2>/dev/null || true
 
         KVER=$(grep -h "kmod-usb-core" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[0-9]+\.[0-9]+(\.[0-9]+)?([-~]?rc[0-9]+)?' | head -1 || true)
 
