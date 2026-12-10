@@ -10,6 +10,8 @@ sed -i '/option DirectInterface/d' package/network/services/dropbear/files/dropb
 # eth0
 sed -i "s/ucidef_set_interface_lan 'eth0'/ucidef_set_interface_lan 'br-lan'/" package/base-files/files/etc/board.d/99-default_network
 
+# HT40
+sed -i 's/^\t\t\twidth = 20;/\t\t\twidth = band.max_width;/' package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc
 
 # uhttpd
 sed -i 's/^\(\s*option script_timeout\s*\)[0-9]*/\1300/' package/network/services/uhttpd/files/uhttpd.config
