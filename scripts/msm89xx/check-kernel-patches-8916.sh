@@ -104,7 +104,7 @@ echo "== target/linux: $NH hack + $NTP patches; toolchain: $NTC; ath: $NATH"
 check_count hack-7.3 2 "$NH"
 check_count patches-7.3 16 "$NTP"
 check_count toolchain 1 "$NTC"
-check_count ath 5 "$NATH"
+check_count ath 10 "$NATH"
 
 mkdir -p "$WORK/t1"
 tar -xf "$TARBALL" -C "$WORK/t1" || { echo "::error::extract failed" >&2; exit 2; }
@@ -144,6 +144,49 @@ tar --zstd -xf "$BP_TARBALL" -C "$WORK/t3" || { echo "::error::backports extract
 T3=$(find "$WORK/t3" -mindepth 1 -maxdepth 1 -type d | head -1)
 echo "== package/kernel/mac80211 (backports-$BP_VER): $(echo "$ATH" | grep -c .) ath patches"
 apply_group "$T3" $ATH
+
+WEXT_PATCH="$SCRIPTS/package/kernel/mac80211/patches/build/900-backports-wext-nlevent-flush-netns.patch"
+if [ ! -f "$WEXT_PATCH" ]; then
+	echo "  [FAIL] 900-backports-wext-nlevent-flush-netns.patch missing under $SCRIPTS"
+	echo "::error::backports wext patch not found, core.c will fail to build on linux-$KVER"
+	fail=$((fail+1))
+else
+	grep -qF 'wireless_nlevent_flush(struct net *net)' "$WEXT_PATCH" && \
+	grep -qF 'wireless_nlevent_flush(dev_net(dev))' "$WEXT_PATCH"
+	if [ $? -ne 0 ]; then
+		echo "  [FAIL] 900 wext patch content malformed"
+		echo "::error::backports wext patch missing expected symbols"
+		fail=$((fail+1))
+	else
+		mkdir -p "$WORK/t4"
+		tar --zstd -xf "$BP_TARBALL" -C "$WORK/t4" || { echo "::error::backports extract failed for wext check" >&2; fail=$((fail+1)); }
+		T4=$(find "$WORK/t4" -mindepth 1 -maxdepth 1 -type d | head -1)
+		OW_BUILD="$OW/package/kernel/mac80211/patches/build"
+		for op in $(ls "$OW_BUILD"/*.patch 2>/dev/null | grep -vE 'backports-wext-nlevent-flush|wext_nlevent_flush_netns_backport' | sort); do
+			patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=2 -d "$T4" -i "$op" >/dev/null 2>&1
+		done
+		wout=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 -d "$T4" -i "$WEXT_PATCH" 2>&1); wrc=$?
+		woff=$(printf '%s\n' "$wout" | sed -n 's/.*offset \([0-9][0-9]*\) lines\?.*/\1/p' | sort -rn | head -1 | tr -d ' ')
+		[ -z "$woff" ] && woff=0
+		if [ $wrc -eq 0 ] && [ "$woff" -eq 0 ] && ! printf '%s\n' "$wout" | grep -qiE 'fuzz|offset'; then
+			echo "  [OK]   900-backports-wext-nlevent-flush-netns.patch (backports-$BP_VER, fuzz=0 offset=0)"; ok=$((ok+1))
+			grep -qF 'wireless_nlevent_flush(dev_net(dev))' "$T4/net/wireless/core.c" 2>/dev/null && \
+			grep -qF 'wireless_nlevent_flush(struct net *net)' "$T4/net/wireless/wext-core.c" 2>/dev/null
+			if [ $? -eq 0 ]; then
+				echo "  [OK]   backports wext landing check (core.c + wext-core.c)"; ok=$((ok+1))
+			else
+				echo "  [FAIL] backports wext landing check"
+				echo "::error::backports wext patch landed incompletely, blocked"
+				fail=$((fail+1))
+			fi
+		else
+			echo "  [FAIL] 900 wext patch on backports-$BP_VER (rc=$wrc offset=$woff)"
+			echo "::error::backports wext patch failed/offset on backports-$BP_VER, core.c compile will break, blocked"
+			printf '%s\n' "$wout" | grep -iE 'Hunk|FAILED|fuzz|offset|can.t find' | head -12 | sed 's/^/         /'
+			fail=$((fail+1))
+		fi
+	fi
+fi
 
 check_pkg_patch() {
 	local mk="$1" verkey="$2" hashkey="$3" tname="$4" urlbase="$5" patchfile="$6" label="$7"
@@ -264,7 +307,6 @@ else
 	mkdir -p "$WORK/aic8800"
 	tar --zstd -xf "$AIC_TARP" -C "$WORK/aic8800" || { echo "::error::aic8800 tarball extract failed" >&2; fail=$((fail+1)); }
 	AIC_TREE=$(find "$WORK/aic8800" -mindepth 1 -maxdepth 1 -type d | head -1)
-	# 090 补丁基准是 020-wireless-6.16.patch 打完后的行号(1643)，必须按构建顺序先打 010~080 再打 090
 	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | grep -v '090-linux7-fix-in_irq.patch' | sort)
 	apply_group "$AIC_TREE" $AIC_BASE
 	apply_group "$AIC_TREE" "$AIC_PATCH"
@@ -340,5 +382,39 @@ if [ "$land_fail" -gt 0 ]; then
 	echo "::error::$land_fail kernel patch landing check(s) failed on linux-$KVER. 补丁逻辑未完整落地，已阻断编译。"
 	exit 1
 fi
+
+check_ath_landing() {
+	local sym="$1" file="$2" label="$3"
+	if [ ! -f "$T3/$file" ]; then
+		echo "::error::$label landing check: missing file $file"
+		return 1
+	fi
+	if ! grep -qF -- "$sym" "$T3/$file" 2>/dev/null; then
+		echo "::error::$label landing check: missing '$sym' in $file"
+		return 1
+	fi
+	return 0
+}
+
+echo "== wcn36xx ath patch landing check"
+ath_land_fail=0
+check_ath_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' '97-scan-timeout'      || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  '98-drop-scan-ind'     || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'DELETE_BSS_TRIES'    'drivers/net/wireless/ath/wcn36xx/smd.c'  '99-retry-delete-bss'  || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'flushing stale scan' 'net/wireless/core.c'                     '100-flush-stale-scan' || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' '101-ampdu-latch'      || ath_land_fail=$((ath_land_fail+1))
+if ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/100[0-4]-*.patch >/dev/null 2>&1; then
+	check_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' || ath_land_fail=$((ath_land_fail+1))
+	check_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
+	check_landing 'DELETE_BSS_TRIES'    'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
+	check_landing 'flushing stale scan' 'net/wireless/core.c'                     || ath_land_fail=$((ath_land_fail+1))
+	check_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' || ath_land_fail=$((ath_land_fail+1))
+fi
+if [ "$ath_land_fail" -gt 0 ]; then
+	echo "::error::$ath_land_fail wcn36xx patch landing check(s) failed, blocked"
+	exit 1
+fi
+echo "== wcn36xx ath landing check OK"
+
 echo "== landing check OK"
 exit 0
