@@ -449,8 +449,14 @@ start_service() {
 			if [ -n "$SI" ] && sconn "$SI"; then
 				ifon "$ASP"
 				sync
-				lg "boot: step3 ap on"
-				ap_ensure
+				lg "boot: step3 ap on via reload"
+				timeout 45 wifi reload >/dev/null 2>&1
+				i=0
+				while [ "$i" -lt 20 ]; do
+					aok && break
+					i=$((i + 1)); sleep 1
+				done
+				aok || ap_ensure
 			else
 				lg "boot: sta timeout ${SETTLE}s, enter fallback directly"
 				fb_enter
