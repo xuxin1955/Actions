@@ -358,8 +358,10 @@ echo "== wcn36xx ath patch landing check"
 ath_land_fail=0
 check_ath_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' '97-scan-timeout'      || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  '98-drop-scan-ind'     || ath_land_fail=$((ath_land_fail+1))
-check_ath_landing 'DELETE_BSS_TRIES'    'drivers/net/wireless/ath/wcn36xx/smd.c'  '99-retry-delete-bss'  || ath_land_fail=$((ath_land_fail+1))
-check_ath_landing 'flushing stale scan' 'net/wireless/core.c'                     '100-flush-stale-scan' || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'DELETE_BSS_TRIES'      'drivers/net/wireless/ath/wcn36xx/smd.c'  '99-retry-delete-bss'      || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'DEL_STA_SELF_TRIES'    'drivers/net/wireless/ath/wcn36xx/smd.c'  '99-retry-del-sta-self'    || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'RMV_STAKEY_TRIES'      'drivers/net/wireless/ath/wcn36xx/smd.c'  '99-retry-remove-stakey'   || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'flushing stale scan'   'net/wireless/core.c'                     '100-flush-stale-scan'     || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' '101-ampdu-latch'      || ath_land_fail=$((ath_land_fail+1))
 if ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/100[0-4]-*.patch >/dev/null 2>&1; then
 	check_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' || ath_land_fail=$((ath_land_fail+1))

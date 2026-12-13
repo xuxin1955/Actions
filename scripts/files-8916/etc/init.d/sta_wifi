@@ -403,24 +403,17 @@ start_service() {
 			lg "boot: multi-radio ap=$ADS sta=$SDS"
 		fi
 		fallbackon=0
-		FBS=""
 		for s in $(sta_list); do
-			[ "$(uci -q get "wireless.$s.disabled")" = "1" ] && [ "$(uci -q get "wireless.$s.fboff")" = "1" ] && FBS="$FBS $s"
+			[ "$(uci -q get "wireless.$s.fboff")" = "1" ] && {
+				uci delete "wireless.$s.fboff" 2>/dev/null
+				uci set "wireless.$s.disabled=0" 2>/dev/null
+			}
 		done
-		if [ -n "$FBS" ]; then
-			if [ -n "$(ap_list)" ]; then
-				fallbackon=1
-				STA_ON=0
-				lg "boot: script-disabled sta:${FBS}, fallback until probe"
-			else
-				for s in $FBS; do
-					uci delete "wireless.$s.fboff" 2>/dev/null
-				done
-				uci commit wireless 2>/dev/null
-				sync
-				lg "boot: sta-only, clear stale fboff:${FBS}"
-			fi
-		fi
+		uci commit wireless 2>/dev/null
+		sync
+		STP=$(pickon sta)
+		STA_ON=0
+		[ -n "$STP" ] && STA_ON=1
 		if [ -f "$G" ]; then
 			GS=$(cat "$G" 2>/dev/null)
 			[ -n "$GS" ] && ifon "$GS"
