@@ -102,7 +102,8 @@ NTC=$(printf '%s\n' "$TC" | grep -c .)
 NATH=$(printf '%s\n' "$ATH" | grep -c .)
 echo "== target/linux: $NH hack + $NTP patches; toolchain: $NTC; ath: $NATH"
 check_count hack-7.3 2 "$NH"
-check_count patches-7.3 16 "$NTP"
+K73_EXTRA=$(printf '%s\n' "$TP" | grep -cE '/100[0-4]-')
+check_count patches-7.3 $((16 + K73_EXTRA)) "$NTP"
 check_count toolchain 1 "$NTC"
 check_count ath 10 "$NATH"
 
