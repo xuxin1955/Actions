@@ -1,0 +1,47 @@
+--- a/drivers/net/wireless/ath/wcn36xx/main.c
++++ b/drivers/net/wireless/ath/wcn36xx/main.c
+@@ -1732,6 +1732,7 @@ static void wcn36xx_remove(struct platform_device *pdev)
+ 
+ 	release_firmware(wcn->nv);
+ 
++	WRITE_ONCE(wcn->removing, true);
+ 	ieee80211_unregister_hw(hw);
+ 
+ 	qcom_smem_state_put(wcn->tx_enable_state);
+--- a/drivers/net/wireless/ath/wcn36xx/smd.c
++++ b/drivers/net/wireless/ath/wcn36xx/smd.c
+@@ -428,6 +428,12 @@ static int wcn36xx_smd_send_and_wait(struct wcn36xx *wcn, size_t len)
+ 		(struct wcn36xx_hal_msg_header *)wcn->hal_buf;
+ 	u16 req_type = hdr->msg_type;
+ 
++	/* After a WCNSS crash every teardown command would wait the full
++	 * timeout; one is enough to know nobody will answer.
++	 */
++	if (wcn->fw_dead)
++		return -ETIME;
++
+ 	wcn36xx_dbg_dump(WCN36XX_DBG_SMD_DUMP, "HAL >>> ", wcn->hal_buf, len);
+ 
+ 	init_completion(&wcn->hal_rsp_compl);
+@@ -441,6 +447,8 @@ static int wcn36xx_smd_send_and_wait(struct wcn36xx *wcn, size_t len)
+ 		msecs_to_jiffies(HAL_MSG_TIMEOUT)) <= 0) {
+ 		wcn36xx_err("Timeout! No SMD response to req %d in %dms\n",
+ 			    req_type, HAL_MSG_TIMEOUT);
++		if (READ_ONCE(wcn->removing))
++			wcn->fw_dead = true;
+ 		ret = -ETIME;
+ 		goto out;
+ 	}
+--- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
++++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+@@ -277,6 +277,10 @@ struct wcn36xx {
+ 	spinlock_t	dxe_lock;
+ 	bool                    queues_stopped;
+ 
++	/* Set in remove; a HAL timeout then means the firmware is gone. */
++	bool			removing;
++	bool			fw_dead;
++
+ 	/* Memory pools */
+ 	struct wcn36xx_dxe_mem_pool mgmt_mem_pool;
+ 	struct wcn36xx_dxe_mem_pool data_mem_pool;
