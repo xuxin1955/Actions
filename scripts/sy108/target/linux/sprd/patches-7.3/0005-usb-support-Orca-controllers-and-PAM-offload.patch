@@ -3919,7 +3919,7 @@ index 59d85d6..18b1550 100644
 @@ -620,6 +791,13 @@ static int eth_open(struct net_device *net)
  	struct gether	*link;
  
- 	DBG(dev, "%s\n", __func__);
+ 	netdev_dbg(dev->net, "%s\n", __func__);
 +#if IS_ENABLED(CONFIG_SPRD_PAMU3)
 +	if (READ_ONCE(dev->pamu3)) {
 +		if (netif_carrier_ok(net))
