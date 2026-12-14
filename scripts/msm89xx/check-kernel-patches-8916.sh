@@ -105,7 +105,7 @@ check_count hack-7.3 2 "$NH"
 K73_EXTRA=$(printf '%s\n' "$TP" | grep -cE '/100[0-4]-')
 check_count patches-7.3 $((16 + K73_EXTRA)) "$NTP"
 check_count toolchain 1 "$NTC"
-check_count ath 10 "$NATH"
+check_count ath 12 "$NATH"
 
 mkdir -p "$WORK/t1"
 tar -xf "$TARBALL" -C "$WORK/t1" || { echo "::error::extract failed" >&2; exit 2; }
@@ -364,7 +364,7 @@ check_ath_landing 'RMV_STAKEY_TRIES'      'drivers/net/wireless/ath/wcn36xx/smd.
 check_ath_landing 'flushing stale scan'   'net/wireless/core.c'                     '100-flush-stale-scan'     || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' '101-ampdu-latch'      || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'ieee80211_has_protected' 'drivers/net/wireless/ath/wcn36xx/txrx.c' '102-rx-decryption-flags' || ath_land_fail=$((ath_land_fail+1))
-check_ath_landing 'fw_dead'          'drivers/net/wireless/ath/wcn36xx/smd.c'   '103-dead-fw-remove'   || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'fw_dead'          'drivers/net/wireless/ath/wcn36xx/smd.c'   '99z-dead-fw-remove'   || ath_land_fail=$((ath_land_fail+1))
 if ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/100[0-4]-*.patch >/dev/null 2>&1; then
 	check_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' || ath_land_fail=$((ath_land_fail+1))
 	check_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
