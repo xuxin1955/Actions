@@ -32,8 +32,8 @@ grep -q 'platform_prepare_upgrade' "$f" && [ -x "$f" ] && echo "sysupgrade prepa
 set -u
 IDX=https://cdn.kernel.org/pub/linux/kernel/v7.x/
 KVF=target/linux/generic/kernel-7.3
-DEF_SUB=6
-DEF_HASH=8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723
+DEF_SUB=9
+DEF_HASH=0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 SUB=$DEF_SUB
 HASH=$DEF_HASH
 LATEST=0

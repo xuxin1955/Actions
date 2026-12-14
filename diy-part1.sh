@@ -23,8 +23,8 @@ echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.defa
 set -u
 IDX=https://cdn.kernel.org/pub/linux/kernel/v7.x/
 KVF=target/linux/generic/kernel-7.3
-DEF_SUB=3
-DEF_HASH=79c66dde66cd96877fcde8f7d36aec946b1f423d2b97b5a7b1751b75c764f3d1
+DEF_SUB=9
+DEF_HASH=0b4e36affa68dcfe85fee4575e1760060fbf5d47b1794d63f9509c1a5dcc34ae
 SUB=$DEF_SUB
 HASH=$DEF_HASH
 LATEST=0
