@@ -13,6 +13,10 @@ sed -i "s/ucidef_set_interface_lan 'eth0'/ucidef_set_interface_lan 'br-lan'/" pa
 # HT40
 sed -i 's/^\t\t\twidth = 20;/\t\t\twidth = band.max_width;/' package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc
 
+# country CN
+sed -i "s/set \${s}\.country='\${country || ''}'/set \${s}.country='CN'/" package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc
+perl -0pi -e "s/(\tif \(config\.country_code\) \{)/\tconfig.country_code = 'CN';\n\$1/ unless /config\.country_code = 'CN';/" package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh
+
 # uhttpd
 sed -i 's/^\(\s*option script_timeout\s*\)[0-9]*/\1300/' package/network/services/uhttpd/files/uhttpd.config
 sed -i 's/^\(\s*option network_timeout\s*\)[0-9]*/\1120/' package/network/services/uhttpd/files/uhttpd.config

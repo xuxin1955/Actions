@@ -377,4 +377,38 @@ fi
 echo "== wcn36xx ath landing check OK"
 
 echo "== landing check OK"
+
+echo "== country CN landing check"
+CN_UC="$OW/package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
+CN_SH="$OW/package/network/config/wifi-scripts/files-ucode/lib/netifd/wireless/mac80211.sh"
+CN_FAIL=0
+CN_UC_N=$(grep -cF "set \${s}.country='CN'" "$CN_UC" 2>/dev/null || echo 0)
+CN_SH_N=$(grep -cF "config.country_code = 'CN'" "$CN_SH" 2>/dev/null || echo 0)
+if [ "$CN_UC_N" -eq 1 ]; then
+	echo "  [OK]   mac80211.uc: country CN landed once"
+elif [ "$CN_UC_N" -eq 0 ]; then
+	echo "  [FAIL] mac80211.uc: country CN not landed"
+	echo "::error::country CN not landed in mac80211.uc; diy-part2.sh sed target drifted on current master"
+	CN_FAIL=$((CN_FAIL+1))
+else
+	echo "  [FAIL] mac80211.uc: country CN landed $CN_UC_N times (expected 1)"
+	echo "::error::country CN duplicated $CN_UC_N times in mac80211.uc, check upstream drift"
+	CN_FAIL=$((CN_FAIL+1))
+fi
+if [ "$CN_SH_N" -eq 1 ]; then
+	echo "  [OK]   mac80211.sh: country_code CN landed once"
+elif [ "$CN_SH_N" -eq 0 ]; then
+	echo "  [FAIL] mac80211.sh: country_code CN not landed"
+	echo "::error::country CN not landed in mac80211.sh; diy-part2.sh target drifted on current master"
+	CN_FAIL=$((CN_FAIL+1))
+else
+	echo "  [FAIL] mac80211.sh: country_code CN landed $CN_SH_N times (expected 1)"
+	echo "::error::country CN duplicated $CN_SH_N times in mac80211.sh, check upstream drift"
+	CN_FAIL=$((CN_FAIL+1))
+fi
+if [ "$CN_FAIL" -gt 0 ]; then
+	echo "::error::$CN_FAIL country CN landing check(s) failed, blocked"
+	exit 1
+fi
+echo "== country CN landing check OK"
 exit 0

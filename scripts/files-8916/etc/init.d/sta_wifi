@@ -12,6 +12,7 @@ start_service() {
 
 		LOOP=10
 		SETTLE=25
+		SDOWN=3
 		PROBEIV=180
 		PROBEWAIT=60
 		PROBEMINRSSI=-85
@@ -338,7 +339,7 @@ start_service() {
 		try_assoc() {
 			local TRY="$1" i SI OKP s
 			for s in $TRY; do ifon "$s"; done
-			wup
+			timeout 45 wifi reload >/dev/null 2>&1
 			i=0
 			OKP=0
 			while [ "$i" -lt "$PROBEWAIT" ]; do
@@ -351,9 +352,13 @@ start_service() {
 
 		assoc_fail_back() {
 			local TRY="$1"
-			for s in $TRY; do ifoff "$s"; done
+			for s in $TRY; do
+				ifoff "$s"
+				uci set "wireless.$s.fboff=1" 2>/dev/null
+			done
 			uci commit wireless 2>/dev/null
 			sync
+			timeout 45 wifi reload >/dev/null 2>&1
 			aok || ap_ensure
 			mark fb "$(now)"
 		}
@@ -404,10 +409,8 @@ start_service() {
 		fi
 		fallbackon=0
 		for s in $(sta_list); do
-			[ "$(uci -q get "wireless.$s.fboff")" = "1" ] && {
-				uci delete "wireless.$s.fboff" 2>/dev/null
-				uci set "wireless.$s.disabled=0" 2>/dev/null
-			}
+			uci delete "wireless.$s.fboff" 2>/dev/null
+			uci set "wireless.$s.disabled=0" 2>/dev/null
 		done
 		uci commit wireless 2>/dev/null
 		sync
@@ -479,6 +482,7 @@ start_service() {
 
 		apfail=0
 		apstage=0
+		SDC=0
 
 		while :; do
 			AP_CFG=0
@@ -495,22 +499,29 @@ start_service() {
 				[ "$AP_ON" = "1" ] && GUARD_AP=1
 			fi
 
-			if [ "$fallbackon" != "1" ] && [ "$AP_CFG" = "1" ] && [ "$STA_ON" = "1" ]; then
-				SI=$(sif)
-				if [ -z "$SI" ] || ! sconn "$SI"; then
-					lg "sta down -> disable sta + restart network (save ap)"
+		if [ "$fallbackon" != "1" ] && [ "$AP_CFG" = "1" ] && [ "$STA_ON" = "1" ]; then
+			SI=$(sif)
+			if [ -z "$SI" ] || ! sconn "$SI"; then
+				SDC=$((SDC + 1))
+				lg "sta down candidate $SDC/$SDOWN"
+				if [ "$SDC" -ge "$SDOWN" ]; then
+					lg "sta down -> disable sta, keep ap (no radio teardown)"
 					for s in $(sta_list); do
 						ifoff "$s"
 						uci set "wireless.$s.fboff=1" 2>/dev/null
 					done
 					uci commit wireless 2>/dev/null
-					/etc/init.d/network restart >/dev/null 2>&1
+					timeout 45 wifi reload >/dev/null 2>&1
 					fallbackon=1
 					mark fb "$(now)"
+					SDC=0
 					sleep "$LOOP"
 					continue
 				fi
+			else
+				SDC=0
 			fi
+		fi
 
 			if [ "$GUARD_AP" = "1" ] && ! aok; then
 				apfail=$((apfail + 1))
