@@ -97,10 +97,6 @@ jobs:
         python3 -m pip install --upgrade pip setuptools wheel
         python3 -m pip install Unidecode
 
-    - name: Bootloader build deps
-      run: |
-        sudo -E apt-get -y install --no-install-recommends \
-          gcc-arm-none-eabi device-tree-compiler libfdt-dev python3-cryptography
 
     - name: Clone
       working-directory: /mnt
