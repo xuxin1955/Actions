@@ -1,0 +1,95 @@
+name: Republish firmware from old run
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Download firmware artifact from old run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download 49312864885 \
+            --repo xuxin1955/Actions \
+            --name OpenWrt_firmware_multi13_202612150057 \
+            --dir firmware
+          find firmware -type f -printf '%s %p\n' | sort -rn | head -20
+
+      - name: Generate release tag
+        id: tag
+        run: |
+          TAG="MSM8916-$(date +%Y.%m.%d)-V${GITHUB_RUN_NUMBER}-retry"
+          NAME="MSM8916-$(date +%Y.%m.%d-%H%M)"
+          { echo "release_tag=$TAG"; echo "release_name=$NAME"; } >> $GITHUB_OUTPUT
+
+      - name: Upload firmware to release
+        uses: ncipollo/release-action@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag: ${{ steps.tag.outputs.release_tag }}
+          name: ${{ steps.tag.outputs.release_name }}
+          commit: ${{ github.sha }}
+          artifacts: firmware/*/*
+          allowUpdates: true
+          draft: false
+          prerelease: false
+
+      - name: Cleanup old releases (keep current only)
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SELF_TAG: ${{ steps.tag.outputs.release_tag }}
+        run: |
+          R="$GITHUB_REPOSITORY"
+          OK=$(gh api "repos/$R/releases/tags/$SELF_TAG" \
+            --jq '[.assets[]|select(.size>0)]|length' 2>/dev/null || echo 0)
+          if [ -z "$SELF_TAG" ] || [ "${OK:-0}" = "0" ]; then
+            echo "::warning::本次未产出有效固件(tag=${SELF_TAG:-none})，跳过清理，历史 Release 一律保留"
+            exit 0
+          fi
+          echo "本次 Release 有效: $SELF_TAG，仅清理本项目 MSM8916-* 旧 Release"
+
+          gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' \
+          | grep -E '^MSM8916-' \
+          | grep -v -x -F "$SELF_TAG" \
+          | while read -r tag; do
+              [ -n "$tag" ] || continue
+              if gh release delete "$tag" --repo "$R" --yes --cleanup-tag; then
+                echo "Deleted release + tag: $tag"
+              else
+                echo "::warning::release $tag delete failed"
+              fi
+            done
+
+          comm -23 \
+            <(gh api "repos/$R/git/refs/tags" --paginate \
+                --jq '.[].ref|sub("^refs/tags/";"")' | grep -E '^MSM8916-' | sort -u) \
+            <(gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' | sort -u) |
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            gh api -X DELETE "repos/$R/git/refs/tags/$tag" >/dev/null 2>&1 \
+              && echo "Deleted orphan tag: $tag"
+          done
+
+      - name: Cleanup old workflow runs
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          WF="${GITHUB_WORKFLOW_REF%%@*}"; WF="${WF##*/}"
+          gh run list -w "$WF" --status=completed --limit=1000 \
+            --json databaseId --jq ".[].databaseId | select(. != $GITHUB_RUN_ID)" |
+          while read -r id; do
+            gh run delete "$id" >/dev/null 2>&1 \
+              && echo "Deleted run $id" \
+              || echo "::warning::run $id delete failed"
+          done
