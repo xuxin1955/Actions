@@ -4,6 +4,10 @@
 # Modify default IP
 sed -i 's/192.168.1.1/192.168.10.1/g' package/base-files/files/bin/config_generate
 
+# luci-theme-argon
+sed -i "s/option online_wallpaper 'none'/option online_wallpaper 'bing'/" feeds/luci/themes/luci-theme-argon/root/etc/config/argon
+grep -q "option online_wallpaper 'bing'" feeds/luci/themes/luci-theme-argon/root/etc/config/argon || { echo "ERROR: argon wallpaper source not set to bing"; exit 1; }
+
 # lan
 sed -i '/option DirectInterface/d' package/network/services/dropbear/files/dropbear.config
 
