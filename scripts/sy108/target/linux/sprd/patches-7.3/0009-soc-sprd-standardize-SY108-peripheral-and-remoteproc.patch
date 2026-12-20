@@ -9,24 +9,25 @@ Prepare firmware outside the kernel and start PM_SYS after its SIPC
 receiver is installed. Retire the replaced private loaders and unused
 serial function without adding independent modem hot reset.
 ---
- drivers/devfreq/sprd-orca-ddr.c             |  188 +-
- drivers/iio/adc/sy108-mcu.c                 |  184 +-
+
+ drivers/devfreq/sprd-orca-ddr.c             |  188 +--
+ drivers/iio/adc/sy108-mcu.c                 |  184 ++-
  drivers/mfd/sprd-sc27xx-spi.c               |    1 +
  drivers/nvmem/sprd-efuse.c                  |   54 +-
  drivers/remoteproc/Kconfig                  |   20 +
  drivers/remoteproc/Makefile                 |    2 +
- drivers/remoteproc/udx710-modem.c           |  324 ++++
- drivers/remoteproc/udx710-pmsys.c           |  165 ++
- drivers/rtc/rtc-sc27xx.c                    |  330 +---
+ drivers/remoteproc/udx710-modem.c           |  324 +++++
+ drivers/remoteproc/udx710-pmsys.c           |  165 +++
+ drivers/rtc/rtc-sc27xx.c                    |  330 +----
  drivers/soc/sprd/Kconfig                    |   11 -
  drivers/soc/sprd/Makefile                   |    2 -
  drivers/soc/sprd/modem/cproc/Kconfig        |   10 -
  drivers/soc/sprd/modem/cproc/Makefile       |    2 -
- drivers/soc/sprd/modem/cproc/sprd_cproc.c   | 1846 -------------------
- drivers/soc/sprd/modem/include/sprd_cproc.h |   94 -
+ drivers/soc/sprd/modem/cproc/sprd_cproc.c   | 1846 ---------------------------
+ drivers/soc/sprd/modem/include/sprd_cproc.h |   94 --
  drivers/soc/sprd/modem/sipc_v2/Kconfig      |    2 +-
  drivers/soc/sprd/modem/sipc_v2/sipc.c       |   29 +-
- drivers/soc/sprd/udx710-pmsys.c             |  334 ----
+ drivers/soc/sprd/udx710-pmsys.c             |  334 -----
  drivers/thermal/sprd_thermal.c              |    6 +-
  drivers/tty/serial/Kconfig                  |    8 +-
  drivers/tty/serial/sprd_serial.c            |   50 +-
@@ -34,28 +35,17 @@ serial function without adding independent modem hot reset.
  drivers/tty/serial/sprd_serial_ex.c         |   30 +-
  drivers/usb/gadget/Kconfig                  |   10 -
  drivers/usb/gadget/function/Makefile        |    2 -
- drivers/usb/gadget/function/f_vserial.c     |  668 -------
+ drivers/usb/gadget/function/f_vserial.c     |  668 ----------
  drivers/watchdog/Kconfig                    |   10 +
  drivers/watchdog/Makefile                   |    1 +
- drivers/watchdog/sc27xx_wdt.c               |  218 +++
+ drivers/watchdog/sc27xx_wdt.c               |  218 ++++
  include/linux/sprd_cp.h                     |   27 -
  include/linux/sprd_pmsys.h                  |   26 -
  sound/soc/sprd/sprd-mcdt.c                  |   13 +
  32 files changed, 1002 insertions(+), 3676 deletions(-)
- create mode 100644 drivers/remoteproc/udx710-modem.c
- create mode 100644 drivers/remoteproc/udx710-pmsys.c
- delete mode 100644 drivers/soc/sprd/modem/cproc/Kconfig
- delete mode 100644 drivers/soc/sprd/modem/cproc/Makefile
- delete mode 100644 drivers/soc/sprd/modem/cproc/sprd_cproc.c
- delete mode 100644 drivers/soc/sprd/modem/include/sprd_cproc.h
- delete mode 100644 drivers/soc/sprd/udx710-pmsys.c
- delete mode 100644 drivers/usb/gadget/function/f_vserial.c
- create mode 100644 drivers/watchdog/sc27xx_wdt.c
- delete mode 100644 include/linux/sprd_cp.h
- delete mode 100644 include/linux/sprd_pmsys.h
 
 diff --git a/drivers/devfreq/sprd-orca-ddr.c b/drivers/devfreq/sprd-orca-ddr.c
-index 2baa3b47e..f78137561 100644
+index 2baa3b4..f781375 100644
 --- a/drivers/devfreq/sprd-orca-ddr.c
 +++ b/drivers/devfreq/sprd-orca-ddr.c
 @@ -16,12 +16,9 @@
@@ -331,7 +321,7 @@ index 2baa3b47e..f78137561 100644
 +MODULE_DESCRIPTION("Orca PM_SYS firmware DDR devfreq");
  MODULE_LICENSE("GPL");
 diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
-index 0994248f4..04a299bf7 100644
+index 0994248..04a299b 100644
 --- a/drivers/iio/adc/sy108-mcu.c
 +++ b/drivers/iio/adc/sy108-mcu.c
 @@ -1,8 +1,9 @@
@@ -624,7 +614,7 @@ index 0994248f4..04a299bf7 100644
  }
  
 diff --git a/drivers/mfd/sprd-sc27xx-spi.c b/drivers/mfd/sprd-sc27xx-spi.c
-index 29bd3acac..d9f94e797 100644
+index 29bd3ac..d9f94e7 100644
 --- a/drivers/mfd/sprd-sc27xx-spi.c
 +++ b/drivers/mfd/sprd-sc27xx-spi.c
 @@ -65,6 +65,7 @@ static const struct mfd_cell sc2730_devices[] = {
@@ -636,10 +626,10 @@ index 29bd3acac..d9f94e797 100644
  		    "sprd,sc2730-vibrator"),
  };
 diff --git a/drivers/nvmem/sprd-efuse.c b/drivers/nvmem/sprd-efuse.c
-index b998f7d9d..7f6105146 100644
+index 6ac99fc..726a4d2 100644
 --- a/drivers/nvmem/sprd-efuse.c
 +++ b/drivers/nvmem/sprd-efuse.c
-@@ -371,11 +371,6 @@ static int sprd_efuse_read_uid(struct sprd_efuse *efuse, u8 uid[8])
+@@ -374,11 +374,6 @@ static int sprd_efuse_read_uid(struct sprd_efuse *efuse, u8 uid[8])
  			goto clock_off;
  		words[i] &= 0x7fffffff;
  	}
@@ -651,7 +641,7 @@ index b998f7d9d..7f6105146 100644
  	for (i = 0; i < 8; i++)
  		uid[i] = words[i / 4] >> ((i % 4) * 8);
  
-@@ -386,35 +381,38 @@ static int sprd_efuse_read_uid(struct sprd_efuse *efuse, u8 uid[8])
+@@ -389,35 +384,38 @@ static int sprd_efuse_read_uid(struct sprd_efuse *efuse, u8 uid[8])
  	return ret;
  }
  
@@ -709,7 +699,7 @@ index b998f7d9d..7f6105146 100644
  static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
  {
  	struct sprd_efuse *efuse = context;
-@@ -515,8 +513,10 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -518,8 +516,10 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  	econfig.owner = THIS_MODULE;
  	econfig.name = pdata->read_only ? "orca-public-efuse" : "sprd-efuse";
  	econfig.size = efuse->data->blk_nums * SPRD_EFUSE_BLOCK_WIDTH;
@@ -722,7 +712,7 @@ index b998f7d9d..7f6105146 100644
  	if (!pdata->read_only)
  		econfig.reg_write = sprd_efuse_write;
  	econfig.priv = efuse;
-@@ -527,8 +527,6 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -530,8 +530,6 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  		return PTR_ERR(nvmem);
  	}
  	platform_set_drvdata(pdev, efuse);
@@ -732,7 +722,7 @@ index b998f7d9d..7f6105146 100644
  	return 0;
  }
 diff --git a/drivers/remoteproc/Kconfig b/drivers/remoteproc/Kconfig
-index 5b56b2dcc..9da4a580c 100644
+index 5b56b2d..9da4a58 100644
 --- a/drivers/remoteproc/Kconfig
 +++ b/drivers/remoteproc/Kconfig
 @@ -14,6 +14,16 @@ config REMOTEPROC
@@ -770,7 +760,7 @@ index 5b56b2dcc..9da4a580c 100644
  
  endmenu
 diff --git a/drivers/remoteproc/Makefile b/drivers/remoteproc/Makefile
-index 689686de0..589aa50c2 100644
+index 689686d..589aa50 100644
 --- a/drivers/remoteproc/Makefile
 +++ b/drivers/remoteproc/Makefile
 @@ -41,3 +41,5 @@ obj-$(CONFIG_TI_K3_DSP_REMOTEPROC)	+= ti_k3_dsp_remoteproc.o ti_k3_common.o
@@ -781,7 +771,7 @@ index 689686de0..589aa50c2 100644
 +obj-$(CONFIG_UDX710_MODEM_REMOTEPROC) += udx710-modem.o
 diff --git a/drivers/remoteproc/udx710-modem.c b/drivers/remoteproc/udx710-modem.c
 new file mode 100644
-index 000000000..e1dad82ee
+index 0000000..e1dad82
 --- /dev/null
 +++ b/drivers/remoteproc/udx710-modem.c
 @@ -0,0 +1,324 @@
@@ -1111,7 +1101,7 @@ index 000000000..e1dad82ee
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/remoteproc/udx710-pmsys.c b/drivers/remoteproc/udx710-pmsys.c
 new file mode 100644
-index 000000000..5356743a3
+index 0000000..5356743
 --- /dev/null
 +++ b/drivers/remoteproc/udx710-pmsys.c
 @@ -0,0 +1,165 @@
@@ -1281,7 +1271,7 @@ index 000000000..5356743a3
 +MODULE_DESCRIPTION("UDX710 PM_SYS CM4 remote processor");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/rtc/rtc-sc27xx.c b/drivers/rtc/rtc-sc27xx.c
-index 60b9c3bf2..f74fa1827 100644
+index 60b9c3b..f74fa18 100644
 --- a/drivers/rtc/rtc-sc27xx.c
 +++ b/drivers/rtc/rtc-sc27xx.c
 @@ -12,17 +12,7 @@
@@ -1690,7 +1680,7 @@ index 60b9c3bf2..f74fa1827 100644
  	&dev_attr_udx_trial_reboot.attr,
  	NULL,
 diff --git a/drivers/soc/sprd/Kconfig b/drivers/soc/sprd/Kconfig
-index 805931354..b1566e5d9 100644
+index 8059313..b1566e5 100644
 --- a/drivers/soc/sprd/Kconfig
 +++ b/drivers/soc/sprd/Kconfig
 @@ -1,13 +1,2 @@
@@ -1708,7 +1698,7 @@ index 805931354..b1566e5d9 100644
  source "drivers/soc/sprd/modem/sipc_v2/Kconfig"
 -source "drivers/soc/sprd/modem/cproc/Kconfig"
 diff --git a/drivers/soc/sprd/Makefile b/drivers/soc/sprd/Makefile
-index 7043d47fa..3031cc17b 100644
+index 7043d47..3031cc1 100644
 --- a/drivers/soc/sprd/Makefile
 +++ b/drivers/soc/sprd/Makefile
 @@ -1,4 +1,2 @@
@@ -1718,7 +1708,7 @@ index 7043d47fa..3031cc17b 100644
 -obj-$(CONFIG_SPRD_CPROC) += modem/cproc/
 diff --git a/drivers/soc/sprd/modem/cproc/Kconfig b/drivers/soc/sprd/modem/cproc/Kconfig
 deleted file mode 100644
-index 350c8f092..000000000
+index 350c8f0..0000000
 --- a/drivers/soc/sprd/modem/cproc/Kconfig
 +++ /dev/null
 @@ -1,10 +0,0 @@
@@ -1734,7 +1724,7 @@ index 350c8f092..000000000
 -	  coordination and open-handle lifetime handling remain under review.
 diff --git a/drivers/soc/sprd/modem/cproc/Makefile b/drivers/soc/sprd/modem/cproc/Makefile
 deleted file mode 100644
-index d85b5eb18..000000000
+index d85b5eb..0000000
 --- a/drivers/soc/sprd/modem/cproc/Makefile
 +++ /dev/null
 @@ -1,2 +0,0 @@
@@ -1742,7 +1732,7 @@ index d85b5eb18..000000000
 -obj-$(CONFIG_SPRD_CPROC) += sprd_cproc.o
 diff --git a/drivers/soc/sprd/modem/cproc/sprd_cproc.c b/drivers/soc/sprd/modem/cproc/sprd_cproc.c
 deleted file mode 100644
-index 9a9df3690..000000000
+index 9a9df36..0000000
 --- a/drivers/soc/sprd/modem/cproc/sprd_cproc.c
 +++ /dev/null
 @@ -1,1846 +0,0 @@
@@ -3594,7 +3584,7 @@ index 9a9df3690..000000000
 -MODULE_LICENSE("GPL");
 diff --git a/drivers/soc/sprd/modem/include/sprd_cproc.h b/drivers/soc/sprd/modem/include/sprd_cproc.h
 deleted file mode 100644
-index 80d2d3f44..000000000
+index 80d2d3f..0000000
 --- a/drivers/soc/sprd/modem/include/sprd_cproc.h
 +++ /dev/null
 @@ -1,94 +0,0 @@
@@ -3693,7 +3683,7 @@ index 80d2d3f44..000000000
 -
 -#endif
 diff --git a/drivers/soc/sprd/modem/sipc_v2/Kconfig b/drivers/soc/sprd/modem/sipc_v2/Kconfig
-index 80db7717d..1f7ed3bb1 100644
+index 80db771..1f7ed3b 100644
 --- a/drivers/soc/sprd/modem/sipc_v2/Kconfig
 +++ b/drivers/soc/sprd/modem/sipc_v2/Kconfig
 @@ -1,7 +1,7 @@
@@ -3706,7 +3696,7 @@ index 80db7717d..1f7ed3bb1 100644
  	help
  	  AP-side SMSG, SMEM, SBUF and SBLOCK using the standard mailbox
 diff --git a/drivers/soc/sprd/modem/sipc_v2/sipc.c b/drivers/soc/sprd/modem/sipc_v2/sipc.c
-index 75316be1b..f6fbf96dd 100644
+index 75316be..f6fbf96 100644
 --- a/drivers/soc/sprd/modem/sipc_v2/sipc.c
 +++ b/drivers/soc/sprd/modem/sipc_v2/sipc.c
 @@ -27,7 +27,7 @@
@@ -3770,7 +3760,7 @@ index 75316be1b..f6fbf96dd 100644
  				return ret;
 diff --git a/drivers/soc/sprd/udx710-pmsys.c b/drivers/soc/sprd/udx710-pmsys.c
 deleted file mode 100644
-index f1248b1c6..000000000
+index f1248b1..0000000
 --- a/drivers/soc/sprd/udx710-pmsys.c
 +++ /dev/null
 @@ -1,334 +0,0 @@
@@ -4109,7 +4099,7 @@ index f1248b1c6..000000000
 -MODULE_DESCRIPTION("UDX710 PM_SYS CM4 image and startup provider");
 -MODULE_LICENSE("GPL");
 diff --git a/drivers/thermal/sprd_thermal.c b/drivers/thermal/sprd_thermal.c
-index 61265928d..19f5f900e 100644
+index 6126592..19f5f90 100644
 --- a/drivers/thermal/sprd_thermal.c
 +++ b/drivers/thermal/sprd_thermal.c
 @@ -182,11 +182,7 @@ static int sprd_thm_sensor_calibration(struct device_node *np,
@@ -4126,7 +4116,7 @@ index 61265928d..19f5f900e 100644
  	ratio += thm->ratio_sign * thm->ratio_off;
  
 diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
-index 08af11827..3756f8f30 100644
+index b7407a8..812f4f7 100644
 --- a/drivers/tty/serial/Kconfig
 +++ b/drivers/tty/serial/Kconfig
 @@ -1396,10 +1396,12 @@ config SERIAL_SPRD
@@ -4146,7 +4136,7 @@ index 08af11827..3756f8f30 100644
  config SERIAL_SPRD_CONSOLE
  	bool "Spreadtrum UART console support"
 diff --git a/drivers/tty/serial/sprd_serial.c b/drivers/tty/serial/sprd_serial.c
-index 25d25a95c..21c441ed2 100644
+index 25d25a9..21c441e 100644
 --- a/drivers/tty/serial/sprd_serial.c
 +++ b/drivers/tty/serial/sprd_serial.c
 @@ -59,7 +59,6 @@ struct sprd_uart_port {
@@ -4251,7 +4241,7 @@ index 25d25a95c..21c441ed2 100644
  MODULE_LICENSE("GPL");
  MODULE_DESCRIPTION("Spreadtrum SoC serial driver series");
 diff --git a/drivers/tty/serial/sprd_serial_common.h b/drivers/tty/serial/sprd_serial_common.h
-index cb14cf5b5..b0fb418c0 100644
+index cb14cf5..b0fb418 100644
 --- a/drivers/tty/serial/sprd_serial_common.h
 +++ b/drivers/tty/serial/sprd_serial_common.h
 @@ -15,6 +15,17 @@
@@ -4273,7 +4263,7 @@ index cb14cf5b5..b0fb418c0 100644
  #define SPRD_DEF_RATE 26000000
  #define SPRD_BAUD_IO_LIMIT 3000000
 diff --git a/drivers/tty/serial/sprd_serial_ex.c b/drivers/tty/serial/sprd_serial_ex.c
-index f810690fd..e057cf9e3 100644
+index f810690..e057cf9 100644
 --- a/drivers/tty/serial/sprd_serial_ex.c
 +++ b/drivers/tty/serial/sprd_serial_ex.c
 @@ -76,8 +76,6 @@ struct sprd_ex {
@@ -4330,7 +4320,7 @@ index f810690fd..e057cf9e3 100644
  MODULE_DESCRIPTION("UDX710 PM_SYS interrupt-proxy UART");
  MODULE_LICENSE("GPL");
 diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
-index 5e36a9d5b..76521555e 100644
+index 5e36a9d..7652155 100644
 --- a/drivers/usb/gadget/Kconfig
 +++ b/drivers/usb/gadget/Kconfig
 @@ -237,16 +237,6 @@ config USB_CONFIGFS
@@ -4351,7 +4341,7 @@ index 5e36a9d5b..76521555e 100644
  	bool "Generic serial bulk in/out"
  	depends on USB_CONFIGFS
 diff --git a/drivers/usb/gadget/function/Makefile b/drivers/usb/gadget/function/Makefile
-index 53ccbf4de..7ce163727 100644
+index 53ccbf4..7ce1637 100644
 --- a/drivers/usb/gadget/function/Makefile
 +++ b/drivers/usb/gadget/function/Makefile
 @@ -56,5 +56,3 @@ usb_f_printer-y			:= f_printer.o
@@ -4362,7 +4352,7 @@ index 53ccbf4de..7ce163727 100644
 -obj-$(CONFIG_USB_CONFIGFS_VSER) += f_vserial.o
 diff --git a/drivers/usb/gadget/function/f_vserial.c b/drivers/usb/gadget/function/f_vserial.c
 deleted file mode 100644
-index 0a757c4c3..000000000
+index 0a757c4..0000000
 --- a/drivers/usb/gadget/function/f_vserial.c
 +++ /dev/null
 @@ -1,668 +0,0 @@
@@ -5035,7 +5025,7 @@ index 0a757c4c3..000000000
 -MODULE_LICENSE("GPL");
 -MODULE_DESCRIPTION("Spreadtrum vendor serial AP misc-device USB function");
 diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
-index f7d0a0c2c..1cd08d614 100644
+index 9123f72..b2afee8 100644
 --- a/drivers/watchdog/Kconfig
 +++ b/drivers/watchdog/Kconfig
 @@ -1132,6 +1132,16 @@ config SPRD_WATCHDOG
@@ -5056,7 +5046,7 @@ index f7d0a0c2c..1cd08d614 100644
  	tristate "Qualcomm PM8916 pmic watchdog"
  	depends on OF && MFD_SPMI_PMIC
 diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
-index 9ac406677..8fd58fc46 100644
+index 9ac4066..8fd58fc 100644
 --- a/drivers/watchdog/Makefile
 +++ b/drivers/watchdog/Makefile
 @@ -96,6 +96,7 @@ obj-$(CONFIG_STM32_WATCHDOG) += stm32_iwdg.o
@@ -5069,7 +5059,7 @@ index 9ac406677..8fd58fc46 100644
  obj-$(CONFIG_GXP_WATCHDOG) += gxp-wdt.o
 diff --git a/drivers/watchdog/sc27xx_wdt.c b/drivers/watchdog/sc27xx_wdt.c
 new file mode 100644
-index 000000000..c1e6abf13
+index 0000000..c1e6abf
 --- /dev/null
 +++ b/drivers/watchdog/sc27xx_wdt.c
 @@ -0,0 +1,218 @@
@@ -5293,7 +5283,7 @@ index 000000000..c1e6abf13
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/sprd_cp.h b/include/linux/sprd_cp.h
 deleted file mode 100644
-index 31d1aa593..000000000
+index 31d1aa5..0000000
 --- a/include/linux/sprd_cp.h
 +++ /dev/null
 @@ -1,27 +0,0 @@
@@ -5326,7 +5316,7 @@ index 31d1aa593..000000000
 -#endif /*!_SPRD_CP_H_ */
 diff --git a/include/linux/sprd_pmsys.h b/include/linux/sprd_pmsys.h
 deleted file mode 100644
-index c95646e5b..000000000
+index c95646e..0000000
 --- a/include/linux/sprd_pmsys.h
 +++ /dev/null
 @@ -1,26 +0,0 @@
@@ -5357,7 +5347,7 @@ index c95646e5b..000000000
 -#endif
 -#endif
 diff --git a/sound/soc/sprd/sprd-mcdt.c b/sound/soc/sprd/sprd-mcdt.c
-index d9a7bbd6c..322703d6d 100644
+index d9a7bbd..322703d 100644
 --- a/sound/soc/sprd/sprd-mcdt.c
 +++ b/sound/soc/sprd/sprd-mcdt.c
 @@ -1,6 +1,7 @@

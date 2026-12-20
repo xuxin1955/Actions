@@ -5,60 +5,51 @@ Subject: [PATCH 1/7] soc: sprd: support Orca platform peripherals
 
 Add Orca pin control and register definitions, PCIe host/client support, and the platform variants needed by DMA, GPIO, mailbox, ADI, PMIC, eFuse, MMC and watchdog drivers. Keep their bindings and build entries with the corresponding implementations.
 ---
- .../ABI/testing/sysfs-platform-sprd-efuse-uid |   19 +
- .../bindings/dma/sprd,sc9860-dma.yaml         |   27 +-
- .../bindings/gpio/sprd,gpio-eic.yaml          |   52 +-
- .../devicetree/bindings/gpio/sprd,gpio.yaml   |    5 +
- .../bindings/hwlock/sprd,hwspinlock-r3p0.yaml |    4 +-
- .../bindings/i2c/sprd,sc9860-i2c.yaml         |   23 +-
- .../bindings/leds/sprd,sc2731-bltc.yaml       |    1 +
- .../bindings/mailbox/sprd-mailbox.yaml        |    1 +
- .../devicetree/bindings/mfd/sprd,sc2731.yaml  |    4 +
- .../bindings/mmc/sprd,sdhci-r11.yaml          |   33 +-
- .../bindings/nvmem/sprd,orca-efuse.yaml       |   69 +
- .../bindings/pci/sprd,orca-pcie.yaml          |  112 +
- .../bindings/pinctrl/sprd,orca-pinctrl.yaml   |  562 +++
- .../devicetree/bindings/spi/sprd,spi-adi.yaml |   14 +-
- .../bindings/watchdog/sprd,sp9860-wdt.yaml    |    6 +-
- drivers/dma/sprd-dma.c                        |   65 +-
- drivers/gpio/gpio-eic-sprd.c                  |   68 +-
- drivers/gpio/gpio-sprd.c                      |   12 +-
- drivers/hwspinlock/sprd_hwspinlock.c          |    9 +-
- drivers/i2c/busses/i2c-sprd.c                 |   43 +-
- drivers/leds/leds-sc27xx-bltc.c               |   53 +-
- drivers/mailbox/sprd-mailbox.c                |  169 +-
- drivers/mfd/sprd-sc27xx-spi.c                 |   14 +-
- drivers/mmc/host/sdhci-sprd.c                 |  139 +-
- drivers/nvmem/sprd-efuse.c                    |  146 +-
- drivers/pci/controller/dwc/Kconfig            |   25 +
- drivers/pci/controller/dwc/Makefile           |    3 +
- .../controller/dwc/pcie-sprd-orca-client.c    |  648 +++
- drivers/pci/controller/dwc/pcie-sprd-orca.c   |  563 +++
- drivers/pinctrl/sprd/Kconfig                  |   11 +
- drivers/pinctrl/sprd/Makefile                 |    1 +
- drivers/pinctrl/sprd/pinctrl-sprd-orca.c      |  937 ++++
- drivers/pinctrl/sprd/pinctrl-sprd.c           |  247 +-
- drivers/pinctrl/sprd/pinctrl-sprd.h           |   26 +
- drivers/spi/spi-sprd-adi.c                    |  190 +-
- drivers/watchdog/sprd_wdt.c                   |  371 +-
- include/dt-bindings/soc/sprd,roc1-regs.h      | 4388 +++++++++++++++++
- include/linux/pcie-rc-sprd.h                  |   12 +
- include/linux/soc/sprd/sprd_pcie_ep_device.h  |   32 +
- 39 files changed, 8765 insertions(+), 339 deletions(-)
- create mode 100644 Documentation/ABI/testing/sysfs-platform-sprd-efuse-uid
- create mode 100644 Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
- create mode 100644 Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
- create mode 100644 Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
- create mode 100644 drivers/pci/controller/dwc/pcie-sprd-orca-client.c
- create mode 100644 drivers/pci/controller/dwc/pcie-sprd-orca.c
- create mode 100644 drivers/pinctrl/sprd/pinctrl-sprd-orca.c
- create mode 100644 include/dt-bindings/soc/sprd,roc1-regs.h
- create mode 100644 include/linux/pcie-rc-sprd.h
- create mode 100644 include/linux/soc/sprd/sprd_pcie_ep_device.h
+
+ .../ABI/testing/sysfs-platform-sprd-efuse-uid      |   19 +
+ .../devicetree/bindings/dma/sprd,sc9860-dma.yaml   |   27 +-
+ .../devicetree/bindings/gpio/sprd,gpio-eic.yaml    |   52 +-
+ .../devicetree/bindings/gpio/sprd,gpio.yaml        |    5 +
+ .../bindings/hwlock/sprd,hwspinlock-r3p0.yaml      |    4 +-
+ .../devicetree/bindings/i2c/sprd,sc9860-i2c.yaml   |   23 +-
+ .../devicetree/bindings/leds/sprd,sc2731-bltc.yaml |    1 +
+ .../devicetree/bindings/mailbox/sprd-mailbox.yaml  |    1 +
+ .../devicetree/bindings/mfd/sprd,sc2731.yaml       |    4 +
+ .../devicetree/bindings/mmc/sprd,sdhci-r11.yaml    |   33 +-
+ .../devicetree/bindings/nvmem/sprd,orca-efuse.yaml |   69 +
+ .../devicetree/bindings/pci/sprd,orca-pcie.yaml    |  112 +
+ .../bindings/pinctrl/sprd,orca-pinctrl.yaml        |  562 +++
+ .../devicetree/bindings/spi/sprd,spi-adi.yaml      |   14 +-
+ .../bindings/watchdog/sprd,sp9860-wdt.yaml         |    6 +-
+ drivers/dma/sprd-dma.c                             |   53 +-
+ drivers/gpio/gpio-eic-sprd.c                       |   68 +-
+ drivers/gpio/gpio-sprd.c                           |   12 +-
+ drivers/hwspinlock/sprd_hwspinlock.c               |    9 +-
+ drivers/i2c/busses/i2c-sprd.c                      |   43 +-
+ drivers/leds/leds-sc27xx-bltc.c                    |   53 +-
+ drivers/mailbox/sprd-mailbox.c                     |  169 +-
+ drivers/mfd/sprd-sc27xx-spi.c                      |   14 +-
+ drivers/mmc/host/sdhci-sprd.c                      |  139 +-
+ drivers/nvmem/sprd-efuse.c                         |  120 +-
+ drivers/pci/controller/dwc/Kconfig                 |   25 +
+ drivers/pci/controller/dwc/Makefile                |    3 +
+ drivers/pci/controller/dwc/pcie-sprd-orca-client.c |  648 +++
+ drivers/pci/controller/dwc/pcie-sprd-orca.c        |  563 +++
+ drivers/pinctrl/sprd/Kconfig                       |   11 +
+ drivers/pinctrl/sprd/Makefile                      |    1 +
+ drivers/pinctrl/sprd/pinctrl-sprd-orca.c           |  937 +++++
+ drivers/pinctrl/sprd/pinctrl-sprd.c                |  247 +-
+ drivers/pinctrl/sprd/pinctrl-sprd.h                |   26 +
+ drivers/spi/spi-sprd-adi.c                         |  190 +-
+ drivers/watchdog/sprd_wdt.c                        |  371 +-
+ include/dt-bindings/soc/sprd,roc1-regs.h           | 4388 ++++++++++++++++++++
+ include/linux/pcie-rc-sprd.h                       |   12 +
+ include/linux/soc/sprd/sprd_pcie_ep_device.h       |   32 +
+ 39 files changed, 8742 insertions(+), 324 deletions(-)
 
 diff --git a/Documentation/ABI/testing/sysfs-platform-sprd-efuse-uid b/Documentation/ABI/testing/sysfs-platform-sprd-efuse-uid
 new file mode 100644
-index 000000000..d7b057a9b
+index 0000000..d7b057a
 --- /dev/null
 +++ b/Documentation/ABI/testing/sysfs-platform-sprd-efuse-uid
 @@ -0,0 +1,19 @@
@@ -82,7 +73,7 @@ index 000000000..d7b057a9b
 +                offset 0 is not the UID. CONFIG_NVMEM_SYSFS is not required for
 +                this dedicated attribute.
 diff --git a/Documentation/devicetree/bindings/dma/sprd,sc9860-dma.yaml b/Documentation/devicetree/bindings/dma/sprd,sc9860-dma.yaml
-index 94647219c..b0a93a3f3 100644
+index 9464721..b0a93a3 100644
 --- a/Documentation/devicetree/bindings/dma/sprd,sc9860-dma.yaml
 +++ b/Documentation/devicetree/bindings/dma/sprd,sc9860-dma.yaml
 @@ -19,7 +19,10 @@ maintainers:
@@ -136,7 +127,7 @@ index 94647219c..b0a93a3f3 100644
  unevaluatedProperties: false
  
 diff --git a/Documentation/devicetree/bindings/gpio/sprd,gpio-eic.yaml b/Documentation/devicetree/bindings/gpio/sprd,gpio-eic.yaml
-index 99fcf9707..ff41c1f30 100644
+index 99fcf97..ff41c1f 100644
 --- a/Documentation/devicetree/bindings/gpio/sprd,gpio-eic.yaml
 +++ b/Documentation/devicetree/bindings/gpio/sprd,gpio-eic.yaml
 @@ -49,6 +49,30 @@ properties:
@@ -214,7 +205,7 @@ index 99fcf9707..ff41c1f30 100644
  
  examples:
 diff --git a/Documentation/devicetree/bindings/gpio/sprd,gpio.yaml b/Documentation/devicetree/bindings/gpio/sprd,gpio.yaml
-index 483168838..b06df89a0 100644
+index 4831688..b06df89 100644
 --- a/Documentation/devicetree/bindings/gpio/sprd,gpio.yaml
 +++ b/Documentation/devicetree/bindings/gpio/sprd,gpio.yaml
 @@ -21,6 +21,11 @@ properties:
@@ -230,7 +221,7 @@ index 483168838..b06df89a0 100644
            - enum:
                - sprd,ums512-gpio
 diff --git a/Documentation/devicetree/bindings/hwlock/sprd,hwspinlock-r3p0.yaml b/Documentation/devicetree/bindings/hwlock/sprd,hwspinlock-r3p0.yaml
-index abe11df25..1758295d6 100644
+index abe11df..1758295 100644
 --- a/Documentation/devicetree/bindings/hwlock/sprd,hwspinlock-r3p0.yaml
 +++ b/Documentation/devicetree/bindings/hwlock/sprd,hwspinlock-r3p0.yaml
 @@ -13,7 +13,9 @@ maintainers:
@@ -245,7 +236,7 @@ index abe11df25..1758295d6 100644
    reg:
      maxItems: 1
 diff --git a/Documentation/devicetree/bindings/i2c/sprd,sc9860-i2c.yaml b/Documentation/devicetree/bindings/i2c/sprd,sc9860-i2c.yaml
-index ec0d39e73..080a264e8 100644
+index ec0d39e..080a264 100644
 --- a/Documentation/devicetree/bindings/i2c/sprd,sc9860-i2c.yaml
 +++ b/Documentation/devicetree/bindings/i2c/sprd,sc9860-i2c.yaml
 @@ -16,7 +16,9 @@ allOf:
@@ -288,7 +279,7 @@ index ec0d39e73..080a264e8 100644
    clock-frequency: true
  
 diff --git a/Documentation/devicetree/bindings/leds/sprd,sc2731-bltc.yaml b/Documentation/devicetree/bindings/leds/sprd,sc2731-bltc.yaml
-index 2ae5cc31e..5ac2e4215 100644
+index 2ae5cc3..5ac2e42 100644
 --- a/Documentation/devicetree/bindings/leds/sprd,sc2731-bltc.yaml
 +++ b/Documentation/devicetree/bindings/leds/sprd,sc2731-bltc.yaml
 @@ -19,6 +19,7 @@ description: |
@@ -300,7 +291,7 @@ index 2ae5cc31e..5ac2e4215 100644
            - enum:
                - sprd,sc2730-bltc
 diff --git a/Documentation/devicetree/bindings/mailbox/sprd-mailbox.yaml b/Documentation/devicetree/bindings/mailbox/sprd-mailbox.yaml
-index bf6ab4e70..fba40d470 100644
+index bf6ab4e..fba40d4 100644
 --- a/Documentation/devicetree/bindings/mailbox/sprd-mailbox.yaml
 +++ b/Documentation/devicetree/bindings/mailbox/sprd-mailbox.yaml
 @@ -17,6 +17,7 @@ properties:
@@ -312,7 +303,7 @@ index bf6ab4e70..fba40d470 100644
    reg:
      items:
 diff --git a/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml b/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
-index e74ec4970..481793f59 100644
+index e74ec49..481793f 100644
 --- a/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
 +++ b/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
 @@ -59,6 +59,10 @@ properties:
@@ -327,7 +318,7 @@ index e74ec4970..481793f59 100644
      type: object
      $ref: /schemas/iio/adc/sprd,sc2720-adc.yaml#
 diff --git a/Documentation/devicetree/bindings/mmc/sprd,sdhci-r11.yaml b/Documentation/devicetree/bindings/mmc/sprd,sdhci-r11.yaml
-index b08081bc0..48e66e50d 100644
+index b08081b..48e66e5 100644
 --- a/Documentation/devicetree/bindings/mmc/sprd,sdhci-r11.yaml
 +++ b/Documentation/devicetree/bindings/mmc/sprd,sdhci-r11.yaml
 @@ -13,7 +13,9 @@ maintainers:
@@ -388,7 +379,7 @@ index b08081bc0..48e66e50d 100644
    - reg
 diff --git a/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml b/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
 new file mode 100644
-index 000000000..35b8395b5
+index 0000000..35b8395
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
 @@ -0,0 +1,69 @@
@@ -463,7 +454,7 @@ index 000000000..35b8395b5
 +...
 diff --git a/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml b/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
 new file mode 100644
-index 000000000..4409f34c6
+index 0000000..4409f34
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
 @@ -0,0 +1,112 @@
@@ -581,7 +572,7 @@ index 000000000..4409f34c6
 +unevaluatedProperties: false
 diff --git a/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml b/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
 new file mode 100644
-index 000000000..79aa46d67
+index 0000000..79aa46d
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
 @@ -0,0 +1,562 @@
@@ -1148,7 +1139,7 @@ index 000000000..79aa46d67
 +        };
 +    };
 diff --git a/Documentation/devicetree/bindings/spi/sprd,spi-adi.yaml b/Documentation/devicetree/bindings/spi/sprd,spi-adi.yaml
-index 903b06f88..d39bf5520 100644
+index 903b06f..d39bf55 100644
 --- a/Documentation/devicetree/bindings/spi/sprd,spi-adi.yaml
 +++ b/Documentation/devicetree/bindings/spi/sprd,spi-adi.yaml
 @@ -47,10 +47,16 @@ allOf:
@@ -1173,7 +1164,7 @@ index 903b06f88..d39bf5520 100644
    reg:
      maxItems: 1
 diff --git a/Documentation/devicetree/bindings/watchdog/sprd,sp9860-wdt.yaml b/Documentation/devicetree/bindings/watchdog/sprd,sp9860-wdt.yaml
-index 730d9a3a3..059fdd67a 100644
+index 730d9a3..059fdd6 100644
 --- a/Documentation/devicetree/bindings/watchdog/sprd,sp9860-wdt.yaml
 +++ b/Documentation/devicetree/bindings/watchdog/sprd,sp9860-wdt.yaml
 @@ -4,7 +4,7 @@
@@ -1323,7 +1314,7 @@ index 60b3067..3bbd723 100644
  MODULE_AUTHOR("Baolin Wang <baolin.wang@spreadtrum.com>");
  MODULE_AUTHOR("Eric Long <eric.long@spreadtrum.com>");
 diff --git a/drivers/gpio/gpio-eic-sprd.c b/drivers/gpio/gpio-eic-sprd.c
-index 3b7ebcf12..fa81c3236 100644
+index 3b7ebcf..fa81c32 100644
 --- a/drivers/gpio/gpio-eic-sprd.c
 +++ b/drivers/gpio/gpio-eic-sprd.c
 @@ -51,10 +51,10 @@
@@ -1444,7 +1435,7 @@ index 3b7ebcf12..fa81c3236 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/gpio/gpio-sprd.c b/drivers/gpio/gpio-sprd.c
-index 042a83f60..6f4c2a30d 100644
+index 042a83f..6f4c2a3 100644
 --- a/drivers/gpio/gpio-sprd.c
 +++ b/drivers/gpio/gpio-sprd.c
 @@ -261,7 +261,15 @@ static int sprd_gpio_probe(struct platform_device *pdev)
@@ -1471,7 +1462,7 @@ index 042a83f60..6f4c2a30d 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/hwspinlock/sprd_hwspinlock.c b/drivers/hwspinlock/sprd_hwspinlock.c
-index 22e2ffb91..6315b700a 100644
+index 22e2ffb..6315b70 100644
 --- a/drivers/hwspinlock/sprd_hwspinlock.c
 +++ b/drivers/hwspinlock/sprd_hwspinlock.c
 @@ -136,7 +136,12 @@ static int sprd_hwspinlock_probe(struct platform_device *pdev)
@@ -1498,7 +1489,7 @@ index 22e2ffb91..6315b700a 100644
  MODULE_AUTHOR("Baolin Wang <baolin.wang@spreadtrum.com>");
  MODULE_AUTHOR("Lanqing Liu <lanqing.liu@spreadtrum.com>");
 diff --git a/drivers/i2c/busses/i2c-sprd.c b/drivers/i2c/busses/i2c-sprd.c
-index c42925f9a..c7d73f517 100644
+index c42925f..c7d73f5 100644
 --- a/drivers/i2c/busses/i2c-sprd.c
 +++ b/drivers/i2c/busses/i2c-sprd.c
 @@ -442,10 +442,44 @@ static irqreturn_t sprd_i2c_isr(int irq, void *dev_id)
@@ -1567,7 +1558,7 @@ index c42925f9a..c7d73f517 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/leds/leds-sc27xx-bltc.c b/drivers/leds/leds-sc27xx-bltc.c
-index 0c5169773..af4172fff 100644
+index 0c51697..af4172f 100644
 --- a/drivers/leds/leds-sc27xx-bltc.c
 +++ b/drivers/leds/leds-sc27xx-bltc.c
 @@ -16,6 +16,11 @@
@@ -1682,7 +1673,7 @@ index 0c5169773..af4172fff 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/mailbox/sprd-mailbox.c b/drivers/mailbox/sprd-mailbox.c
-index 9013d2ece..e8c909b4d 100644
+index 9013d2e..e8c909b 100644
 --- a/drivers/mailbox/sprd-mailbox.c
 +++ b/drivers/mailbox/sprd-mailbox.c
 @@ -14,6 +14,7 @@
@@ -2005,7 +1996,7 @@ index 9013d2ece..e8c909b4d 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/mfd/sprd-sc27xx-spi.c b/drivers/mfd/sprd-sc27xx-spi.c
-index 9a8e6add8..29bd3acac 100644
+index 9a8e6ad..29bd3ac 100644
 --- a/drivers/mfd/sprd-sc27xx-spi.c
 +++ b/drivers/mfd/sprd-sc27xx-spi.c
 @@ -62,8 +62,11 @@ static const struct mfd_cell sc2730_devices[] = {
@@ -2044,7 +2035,7 @@ index 9a8e6add8..29bd3acac 100644
  MODULE_DESCRIPTION("Spreadtrum SC27xx PMICs driver");
  MODULE_AUTHOR("Baolin Wang <baolin.wang@spreadtrum.com>");
 diff --git a/drivers/mmc/host/sdhci-sprd.c b/drivers/mmc/host/sdhci-sprd.c
-index 0c8f389fe..3a65c630b 100644
+index 0c8f389..3a65c63 100644
 --- a/drivers/mmc/host/sdhci-sprd.c
 +++ b/drivers/mmc/host/sdhci-sprd.c
 @@ -80,6 +80,7 @@
@@ -2274,10 +2265,10 @@ index 0c8f389fe..3a65c630b 100644
 +MODULE_LICENSE("GPL");
  MODULE_ALIAS("platform:sdhci-sprd-r11");
 diff --git a/drivers/nvmem/sprd-efuse.c b/drivers/nvmem/sprd-efuse.c
-index 1a7e4e5d8..b998f7d9d 100644
+index 82995f8..6ac99fc 100644
 --- a/drivers/nvmem/sprd-efuse.c
 +++ b/drivers/nvmem/sprd-efuse.c
-@@ -58,6 +58,7 @@ struct sprd_efuse_variant_data {
+@@ -59,6 +59,7 @@ struct sprd_efuse_variant_data {
  	u32 blk_nums;
  	u32 blk_offset;
  	bool blk_double;
@@ -2285,7 +2276,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  };
  
  struct sprd_efuse {
-@@ -75,6 +76,14 @@ static const struct sprd_efuse_variant_data ums312_data = {
+@@ -76,6 +77,14 @@ static const struct sprd_efuse_variant_data ums312_data = {
  	.blk_double = false,
  };
  
@@ -2300,7 +2291,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  /*
   * On Spreadtrum platform, we have multi-subsystems will access the unique
   * efuse controller, so we need one hardware spinlock to synchronize between
-@@ -279,9 +288,13 @@ static int sprd_efuse_raw_read(struct sprd_efuse *efuse, int blk, u32 *val,
+@@ -280,9 +289,13 @@ static int sprd_efuse_raw_read(struct sprd_efuse *efuse, int blk, u32 *val,
  	 * errors occurred.
  	 */
  	status = readl(efuse->base + SPRD_EFUSE_ERR_FLAG);
@@ -2316,55 +2307,27 @@ index 1a7e4e5d8..b998f7d9d 100644
  
  		writel(SPRD_EFUSE_ERR_CLR_MASK,
  		       efuse->base + SPRD_EFUSE_ERR_CLR);
-@@ -294,33 +307,114 @@ static int sprd_efuse_raw_read(struct sprd_efuse *efuse, int blk, u32 *val,
- static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
- {
- 	struct sprd_efuse *efuse = context;
--	bool blk_double = efuse->data->blk_double;
--	u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH + efuse->data->blk_offset;
--	u32 blk_offset = (offset % SPRD_EFUSE_BLOCK_WIDTH) * BITS_PER_BYTE;
--	u32 data;
+@@ -298,10 +311,16 @@ static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
+ 	bool blk_double = efuse->data->blk_double;
+ 	u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH + efuse->data->blk_offset;
+ 	u32 blk_offset = (offset % SPRD_EFUSE_BLOCK_WIDTH) * BITS_PER_BYTE;
 +	u32 size = efuse->data->blk_nums * SPRD_EFUSE_BLOCK_WIDTH;
-+	u8 *out = val;
+ 	u8 *buf = val;
+ 	u32 data;
  	int ret;
  
 +	if (offset > size || bytes > size - offset)
 +		return -EINVAL;
 +	if (!bytes)
 +		return 0;
++
  	ret = sprd_efuse_lock(efuse);
  	if (ret)
  		return ret;
-+	ret = clk_prepare_enable(efuse->clk);
-+	if (ret)
-+		goto unlock;
+@@ -332,6 +351,73 @@ static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
+ 	return ret;
+ }
  
-+	/* NVMEM permits unaligned reads spanning more than one physical block. */
-+	while (bytes) {
-+		u32 skip = offset % SPRD_EFUSE_BLOCK_WIDTH;
-+		u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH +
-+			    efuse->data->blk_offset;
-+		size_t count =
-+			min_t(size_t, bytes, SPRD_EFUSE_BLOCK_WIDTH - skip);
-+		u32 data;
-+		size_t i;
-+
-+		ret = sprd_efuse_raw_read(efuse, index, &data,
-+					  efuse->data->blk_double);
-+		if (ret)
-+			break;
-+		for (i = 0; i < count; i++)
-+			out[i] = data >> ((skip + i) * BITS_PER_BYTE);
-+		out += count;
-+		offset += count;
-+		bytes -= count;
-+	}
-+	clk_disable_unprepare(efuse->clk);
-+unlock:
-+	sprd_efuse_unlock(efuse);
-+	return ret;
-+}
-+
 +/* The board's original READ_UID handler reads physical blocks 0 and 1 in
 + * double mode, then clears bit 31 in each word. These two UID blocks precede
 + * the existing Orca calibration aperture; keep its offsets unchanged.
@@ -2377,14 +2340,10 @@ index 1a7e4e5d8..b998f7d9d 100644
 +	ret = sprd_efuse_lock(efuse);
 +	if (ret)
 +		return ret;
- 	ret = clk_prepare_enable(efuse->clk);
- 	if (ret)
- 		goto unlock;
- 
--	ret = sprd_efuse_raw_read(efuse, index, &data, blk_double);
--	if (!ret) {
--		data >>= blk_offset;
--		memcpy(val, &data, bytes);
++	ret = clk_prepare_enable(efuse->clk);
++	if (ret)
++		goto unlock;
++
 +	writel(SPRD_EFUSE_ERR_CLR_MASK, efuse->base + SPRD_EFUSE_ERR_CLR);
 +	for (i = 0; i < 2; i++) {
 +		ret = sprd_efuse_raw_read(efuse, i, &words[i], true);
@@ -2396,18 +2355,17 @@ index 1a7e4e5d8..b998f7d9d 100644
 +	    (words[0] == 0x7fffffff && words[1] == 0x7fffffff)) {
 +		ret = -ENODATA;
 +		goto clock_off;
- 	}
++	}
 +	for (i = 0; i < 8; i++)
 +		uid[i] = words[i / 4] >> ((i % 4) * 8);
- 
++
 +clock_off:
- 	clk_disable_unprepare(efuse->clk);
--
- unlock:
- 	sprd_efuse_unlock(efuse);
- 	return ret;
- }
- 
++	clk_disable_unprepare(efuse->clk);
++unlock:
++	sprd_efuse_unlock(efuse);
++	return ret;
++}
++
 +static ssize_t soc_uid_read(struct file *file, struct kobject *kobj,
 +			    const struct bin_attribute *attr, char *buf,
 +			    loff_t offset, size_t count)
@@ -2440,7 +2398,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
  {
  	struct sprd_efuse *efuse = context;
-@@ -328,6 +422,9 @@ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
+@@ -339,6 +425,9 @@ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
  	bool lock;
  	int ret;
  
@@ -2450,7 +2408,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  	ret = sprd_efuse_lock(efuse);
  	if (ret)
  		return ret;
-@@ -365,6 +462,7 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -376,6 +465,7 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  	struct nvmem_config econfig = { };
  	struct sprd_efuse *efuse;
  	const struct sprd_efuse_variant_data *pdata;
@@ -2458,7 +2416,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  	int ret;
  
  	pdata = of_device_get_match_data(&pdev->dev);
-@@ -377,7 +475,13 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -388,7 +478,13 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  	if (!efuse)
  		return -ENOMEM;
  
@@ -2473,7 +2431,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  	if (IS_ERR(efuse->base))
  		return PTR_ERR(efuse->base);
  
-@@ -405,12 +509,16 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -416,12 +512,16 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  
  	econfig.stride = 1;
  	econfig.word_size = 1;
@@ -2493,7 +2451,7 @@ index 1a7e4e5d8..b998f7d9d 100644
  	econfig.priv = efuse;
  	econfig.dev = &pdev->dev;
  	nvmem = devm_nvmem_register(&pdev->dev, &econfig);
-@@ -418,13 +526,17 @@ static int sprd_efuse_probe(struct platform_device *pdev)
+@@ -429,13 +529,17 @@ static int sprd_efuse_probe(struct platform_device *pdev)
  		dev_err(&pdev->dev, "failed to register nvmem\n");
  		return PTR_ERR(nvmem);
  	}
@@ -2512,14 +2470,14 @@ index 1a7e4e5d8..b998f7d9d 100644
  };
  MODULE_DEVICE_TABLE(of, sprd_efuse_of_match);
  
-@@ -440,4 +552,4 @@ module_platform_driver(sprd_efuse_driver);
+@@ -451,4 +555,4 @@ module_platform_driver(sprd_efuse_driver);
  
  MODULE_AUTHOR("Freeman Liu <freeman.liu@spreadtrum.com>");
  MODULE_DESCRIPTION("Spreadtrum AP efuse driver");
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
-index dcfbe7e22..90c4c0742 100644
+index dcfbe7e..90c4c07 100644
 --- a/drivers/pci/controller/dwc/Kconfig
 +++ b/drivers/pci/controller/dwc/Kconfig
 @@ -26,6 +26,31 @@ config PCIE_DW_EP
@@ -2555,7 +2513,7 @@ index dcfbe7e22..90c4c0742 100644
  	bool "Amazon Annapurna Labs PCIe controller"
  	depends on OF && (ARM64 || COMPILE_TEST)
 diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
-index d4f88cfc6..e148ca178 100644
+index d4f88cf..e148ca1 100644
 --- a/drivers/pci/controller/dwc/Makefile
 +++ b/drivers/pci/controller/dwc/Makefile
 @@ -61,3 +61,6 @@ obj-$(CONFIG_ARM64) += pcie-hisi.o
@@ -2567,7 +2525,7 @@ index d4f88cfc6..e148ca178 100644
 +obj-$(CONFIG_SPRD_PCIE_EP_DEVICE) += pcie-sprd-orca-client.o
 diff --git a/drivers/pci/controller/dwc/pcie-sprd-orca-client.c b/drivers/pci/controller/dwc/pcie-sprd-orca-client.c
 new file mode 100644
-index 000000000..6a8029fed
+index 0000000..6a8029f
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-sprd-orca-client.c
 @@ -0,0 +1,648 @@
@@ -3221,7 +3179,7 @@ index 000000000..6a8029fed
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/pci/controller/dwc/pcie-sprd-orca.c b/drivers/pci/controller/dwc/pcie-sprd-orca.c
 new file mode 100644
-index 000000000..cff127308
+index 0000000..cff1273
 --- /dev/null
 +++ b/drivers/pci/controller/dwc/pcie-sprd-orca.c
 @@ -0,0 +1,563 @@
@@ -3789,7 +3747,7 @@ index 000000000..cff127308
 +};
 +builtin_platform_driver(orca_pcie_driver);
 diff --git a/drivers/pinctrl/sprd/Kconfig b/drivers/pinctrl/sprd/Kconfig
-index eef35d01b..0e3566ff6 100644
+index eef35d0..0e3566f 100644
 --- a/drivers/pinctrl/sprd/Kconfig
 +++ b/drivers/pinctrl/sprd/Kconfig
 @@ -19,3 +19,14 @@ config PINCTRL_SPRD_SC9860
@@ -3808,7 +3766,7 @@ index eef35d01b..0e3566ff6 100644
 +	  configuration, including hardware-controlled sleep states.
 +	  If unsure, say N.
 diff --git a/drivers/pinctrl/sprd/Makefile b/drivers/pinctrl/sprd/Makefile
-index 3d4989057..13f9e0327 100644
+index 3d49890..13f9e03 100644
 --- a/drivers/pinctrl/sprd/Makefile
 +++ b/drivers/pinctrl/sprd/Makefile
 @@ -1,3 +1,4 @@
@@ -3818,7 +3776,7 @@ index 3d4989057..13f9e0327 100644
 +obj-$(CONFIG_PINCTRL_SPRD_ORCA)	+= pinctrl-sprd-orca.o
 diff --git a/drivers/pinctrl/sprd/pinctrl-sprd-orca.c b/drivers/pinctrl/sprd/pinctrl-sprd-orca.c
 new file mode 100644
-index 000000000..7902c1b8c
+index 0000000..7902c1b
 --- /dev/null
 +++ b/drivers/pinctrl/sprd/pinctrl-sprd-orca.c
 @@ -0,0 +1,937 @@
@@ -4760,7 +4718,7 @@ index 000000000..7902c1b8c
 +MODULE_AUTHOR("Bruce Chen <bruce.chen@unisoc.com>");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/pinctrl/sprd/pinctrl-sprd.c b/drivers/pinctrl/sprd/pinctrl-sprd.c
-index 16cf9d15f..c2af05879 100644
+index a565d4f..5cd6c22 100644
 --- a/drivers/pinctrl/sprd/pinctrl-sprd.c
 +++ b/drivers/pinctrl/sprd/pinctrl-sprd.c
 @@ -29,8 +29,6 @@
@@ -5308,7 +5266,7 @@ index 16cf9d15f..c2af05879 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/pinctrl/sprd/pinctrl-sprd.h b/drivers/pinctrl/sprd/pinctrl-sprd.h
-index 190bcdb3b..93438367a 100644
+index 190bcdb..9343836 100644
 --- a/drivers/pinctrl/sprd/pinctrl-sprd.h
 +++ b/drivers/pinctrl/sprd/pinctrl-sprd.h
 @@ -50,6 +50,32 @@ struct sprd_pins_info {
@@ -5345,7 +5303,7 @@ index 190bcdb3b..93438367a 100644
  			    struct sprd_pins_info *sprd_soc_pin_info,
  			    int pins_cnt);
 diff --git a/drivers/spi/spi-sprd-adi.c b/drivers/spi/spi-sprd-adi.c
-index a6baaf02b..bd532c7e1 100644
+index a6baaf0..bd532c7 100644
 --- a/drivers/spi/spi-sprd-adi.c
 +++ b/drivers/spi/spi-sprd-adi.c
 @@ -8,6 +8,7 @@
@@ -5651,7 +5609,7 @@ index a6baaf02b..bd532c7e1 100644
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/watchdog/sprd_wdt.c b/drivers/watchdog/sprd_wdt.c
-index 616b4d7f2..7cd7dfee4 100644
+index 616b4d7..7cd7dfe 100644
 --- a/drivers/watchdog/sprd_wdt.c
 +++ b/drivers/watchdog/sprd_wdt.c
 @@ -13,6 +13,8 @@
@@ -6188,7 +6146,7 @@ index 616b4d7f2..7cd7dfee4 100644
 +MODULE_LICENSE("GPL");
 diff --git a/include/dt-bindings/soc/sprd,roc1-regs.h b/include/dt-bindings/soc/sprd,roc1-regs.h
 new file mode 100644
-index 000000000..af12e7ab4
+index 0000000..af12e7a
 --- /dev/null
 +++ b/include/dt-bindings/soc/sprd,roc1-regs.h
 @@ -0,0 +1,4388 @@
@@ -10582,7 +10540,7 @@ index 000000000..af12e7ab4
 +#endif
 diff --git a/include/linux/pcie-rc-sprd.h b/include/linux/pcie-rc-sprd.h
 new file mode 100644
-index 000000000..d8096bdeb
+index 0000000..d8096bd
 --- /dev/null
 +++ b/include/linux/pcie-rc-sprd.h
 @@ -0,0 +1,12 @@
@@ -10600,7 +10558,7 @@ index 000000000..d8096bdeb
 +#endif
 diff --git a/include/linux/soc/sprd/sprd_pcie_ep_device.h b/include/linux/soc/sprd/sprd_pcie_ep_device.h
 new file mode 100644
-index 000000000..c0e7424f1
+index 0000000..c0e7424
 --- /dev/null
 +++ b/include/linux/soc/sprd/sprd_pcie_ep_device.h
 @@ -0,0 +1,32 @@
