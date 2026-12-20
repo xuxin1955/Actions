@@ -50,6 +50,13 @@ patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/008-mac80211-at
 	echo "::error::008-mac80211-ath-add-wcn36xx-support.patch failed to apply: upstream mac80211 ath.mk has drifted; re-sync scripts/msm89xx/patches/008-mac80211-ath-add-wcn36xx-support.patch"
 	exit 1
 }
+cat package/kernel/mac80211/ath.mk
+
+patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/006-pulseaudio-tools-add-libpulse-depends.patch" || {
+	echo "::error::006 pulseaudio-tools libpulse depends patch failed"
+	exit 1
+}
+
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/300-bluez-main-conf-secure-connections-off.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/utils/bluez/patches/300-bluez-main-conf-secure-connections-off.patch"
 
@@ -61,7 +68,3 @@ cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/004-ovpn-backports-module-version.
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/090-linux7-fix-in_irq.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/090-linux7-fix-in_irq.patch"
 
-patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/006-pulseaudio-tools-add-libpulse-depends.patch" || {
-	echo "::error::006 pulseaudio-tools libpulse depends patch failed"
-	exit 1
-}
