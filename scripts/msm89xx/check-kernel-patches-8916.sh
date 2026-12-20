@@ -117,7 +117,10 @@ tar -xf "$TARBALL" -C "$WORK/t2" || { echo "::error::extract failed" >&2; exit 2
 T2=$(find "$WORK/t2" -mindepth 1 -maxdepth 1 -type d | head -1)
 apply_group "$T2" $TC
 
-MAC80211_MK="$SCRIPTS/package/kernel/mac80211/Makefile"
+# prefer the mac80211 Makefile from the openwrt tree (tracks upstream);
+# fall back to the local scripts copy if it exists
+MAC80211_MK="$OW/package/kernel/mac80211/Makefile"
+[ -f "$MAC80211_MK" ] || MAC80211_MK="$SCRIPTS/package/kernel/mac80211/Makefile"
 BP_VER=$(sed -n 's/^PKG_SOURCE_VERSION *:= *//p' "$MAC80211_MK" 2>/dev/null | head -1)
 BP_HASH=$(sed -n 's/^PKG_HASH *:= *//p' "$MAC80211_MK" 2>/dev/null | head -1)
 case "$BP_VER" in ''|*[!0-9.]*) echo "::error::cannot parse backports version from mac80211 Makefile" >&2; exit 2;; esac
