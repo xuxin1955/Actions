@@ -46,6 +46,11 @@ patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/003-pulseaudio-
 	exit 1
 }
 
+patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/008-mac80211-ath-add-wcn36xx-support.patch" || {
+	echo "::error::008-mac80211-ath-add-wcn36xx-support.patch failed to apply: upstream mac80211 ath.mk has drifted; re-sync scripts/msm89xx/patches/008-mac80211-ath-add-wcn36xx-support.patch"
+	exit 1
+}
+
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/300-bluez-main-conf-secure-connections-off.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/utils/bluez/patches/300-bluez-main-conf-secure-connections-off.patch"
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/005-pulseaudio-system-pa-auth-anonymous.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/sound/pulseaudio/patches/005-pulseaudio-system-pa-auth-anonymous.patch"
