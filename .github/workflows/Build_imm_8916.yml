@@ -162,6 +162,8 @@ jobs:
       run: |
         cd openwrt
         make defconfig V=s
+        curl -s https://raw.githubusercontent.com/immortalwrt/immortalwrt/master/package/kernel/mac80211/Makefile
+
 
     - name: 查看 openwrt 目录
       run: |
