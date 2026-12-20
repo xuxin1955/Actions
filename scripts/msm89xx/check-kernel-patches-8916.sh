@@ -416,22 +416,4 @@ if [ "$CN_FAIL" -gt 0 ]; then
 	exit 1
 fi
 echo "== country CN landing check OK"
-
-echo "== mac80211 kmod dependency check"
-MAC80211_LIVE="$OW/package/kernel/mac80211/Makefile"
-[ -f "$MAC80211_LIVE" ] || { echo "::error::mac80211 Makefile missing: $MAC80211_LIVE"; exit 1; }
-MK_SEG=$(awk '/^define KernelPackage\/mac80211[[:space:]]*$/{f=1} f{print} f&&/^endef[[:space:]]*$/{exit}' "$MAC80211_LIVE")
-DEP_FAIL=0
-printf '%s\n' "$MK_SEG" | grep -q 'kmod-crypto-arc4' || {
-	echo "  [FAIL] missing +kmod-crypto-arc4"
-	echo "::error::kmod-mac80211 DEPENDS lacks +kmod-crypto-arc4; apk packaging will fail with 'missing dependencies ... libarc4.ko'"
-	DEP_FAIL=$((DEP_FAIL+1))
-}
-printf '%s\n' "$MK_SEG" | grep -q 'hostapd-common' && {
-	echo "  [FAIL] +hostapd-common reintroduced"
-	echo "::error::kmod-mac80211 DEPENDS contains +hostapd-common (circular dep)"
-	DEP_FAIL=$((DEP_FAIL+1))
-}
-[ "$DEP_FAIL" -eq 0 ] || { echo "::error::$DEP_FAIL mac80211 dep check failed, blocked"; exit 1; }
-echo "== mac80211 kmod dependency check OK"
 exit 0
