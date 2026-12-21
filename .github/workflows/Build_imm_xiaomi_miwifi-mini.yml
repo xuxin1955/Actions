@@ -198,18 +198,34 @@ jobs:
         echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         echo "🚀 immortalwrt firmware for xiaomi_miwifi-mini_7620A WIFI路由模块" >> release.txt
         echo "----------------------" >> release.txt
-        echo "设备: xiaomi_miwifi-mini WIFI路由模块" >> release.txt
-        echo "时间: $(date +"%Y-%m-%d %H:%M")" >> release.txt
-        echo "内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
-        echo "源码仓库: ${{ env.REPO_URL }}" >> release.txt
-        echo "分支: ${{ env.REPO_BRANCH }}" >> release.txt
-        echo "管理地址: 192.168.10.1" >> release.txt
-        echo "登录账号: root" >> release.txt
-        echo "密码: 无" >> release.txt
+        echo "- 设备: xiaomi_miwifi-mini WIFI路由模块" >> release.txt
+        echo "- 时间: $(date +"%Y-%m-%d %H:%M")" >> release.txt
+        echo "- 内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
+        echo "- 源码仓库: ${{ env.REPO_URL }}" >> release.txt
+        echo "- 分支: ${{ env.REPO_BRANCH }}" >> release.txt
+        echo "- 管理地址: 192.168.10.1" >> release.txt
+        echo "- 登录账号: root" >> release.txt
+        echo "- 密码: 无" >> release.txt
         echo "" >> release.txt
-        echo "### 主要插件" >> release.txt
+        echo "<details>" >> release.txt
+        echo "<summary>主要插件</summary>" >> release.txt
+        echo "" >> release.txt
         echo "#### luci-app 系列" >> release.txt
         grep -h "luci-app-" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u | sed 's/^/- /' >> release.txt
+        echo "" >> release.txt
+        echo "**USB 网络驱动**" >> release.txt
+        echo "" >> release.txt
+        grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
+        echo "" >> release.txt
+        echo "**USB 无线网卡**" >> release.txt
+        echo "" >> release.txt
+        grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
+        echo "" >> release.txt
+        echo "</details>" >> release.txt
+        
+        find "$FIRMWARE" -maxdepth 1 -type f \
+          ! -iname '*.bin' ! -iname '*.itb' ! -iname '*.img' \
+          ! -iname '*.trx' ! -iname '*.fip' -delete
         echo "status=success" >> $GITHUB_OUTPUT
 
         

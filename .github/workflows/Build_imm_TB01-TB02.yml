@@ -216,19 +216,16 @@ jobs:
         echo "#### luci-app 系列" >> release.txt
         grep -h "luci-app-" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u | sed 's/^/- /' >> release.txt
         echo "" >> release.txt
-        echo "#### USB 网卡驱动（RNDIS / NCM / ECM）" >> release.txt
-        echo "- kmod-usb-net-rndis" >> release.txt
-        echo "- kmod-usb-net-cdc-ncm" >> release.txt
-        echo "- kmod-usb-net-cdc-ether（ECM）" >> release.txt
+        echo "**USB 网络驱动**" >> release.txt
         echo "" >> release.txt
-        echo "#### 无线 / 有线网卡芯片" >> release.txt
-        echo "- RTL8822CU" >> release.txt
-        echo "- RTL8821CU" >> release.txt
-        echo "- RTL8812AU" >> release.txt
-        echo "- RTL8152 / RTL8153" >> release.txt
+        grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
+        echo "" >> release.txt
+        echo "**USB 无线网卡**" >> release.txt
+        echo "" >> release.txt
+        grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
         echo "" >> release.txt
         echo "</details>" >> release.txt
-        # manifest / buildinfo 等仅用于生成上面的正文，发布产物里只保留固件本身
+        
         find "$FIRMWARE" -maxdepth 1 -type f \
           ! -iname '*.bin' ! -iname '*.itb' ! -iname '*.img' \
           ! -iname '*.trx' ! -iname '*.fip' -delete
