@@ -102,59 +102,121 @@ jobs:
       uses: WarpBuilds/action-debugger@master
       if: ${{ inputs.ssh || contains(github.event.action, 'ssh') }}
 
-    - name: Build and release
-      id: build
-      env:
-        MIRROR: https://gh-proxy.com/
+    - name: 更新源码与 feeds
+      id: update
       run: |
         TAG="HLK-7628-$(date +"%Y.%m.%d-%H%M")"
-        MIRROR="${MIRROR:-https://gh-proxy.com/}"
-        build_fw() {
-          local PFX="$1" CFG="$2" DIY="$3" LABEL="$4"
-          cd "$GITHUB_WORKSPACE/openwrt"
-          git reset --hard HEAD >/dev/null
-          git clean -fdx >/dev/null 2>&1 || true
-          sudo mkdir -p /mnt/openwrt/{dl,staging_dir,build_dir}
-          sudo chown -R "$USER:$GROUPS" /mnt/openwrt
-          ln -sfn /mnt/openwrt/dl dl
-          ln -sfn /mnt/openwrt/staging_dir staging_dir
-          ln -sfn /mnt/openwrt/build_dir build_dir
-          cd "$GITHUB_WORKSPACE"
-          [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
-          chmod +x "$DIY"
-          ( cd openwrt && "$GITHUB_WORKSPACE/$DIY" )
-          ( cd openwrt && ./scripts/feeds update -a && ./scripts/feeds install -a -f )
-          cp -fv "$CFG" openwrt/.config
-          ( cd openwrt && make defconfig )
-          ( cd openwrt && make download -j8 && find dl -size -1024c -delete )
-          ( cd openwrt && ( make -j$(nproc) || make -j4 V=s ) )
-          local FWDIR="$GITHUB_WORKSPACE/openwrt/bin/targets/ramips/mt76x8"
-          local OUT="$GITHUB_WORKSPACE/out-$PFX"
-          mkdir -p "$OUT"
-          cp -f "$FWDIR"/*.bin "$OUT"/ 2>/dev/null || true
-          cp -f "$FWDIR"/*.manifest "$OUT"/ 2>/dev/null || true
-          mkdir -p "$GITHUB_WORKSPACE/configs"
-          cp -f openwrt/.config "$GITHUB_WORKSPACE/configs/$PFX.config"
-          cp -f openwrt/feeds.conf.default "$GITHUB_WORKSPACE/configs/$PFX.feeds.conf.default"
-          echo "fw_$PFX=$OUT" >> "$GITHUB_OUTPUT"
-          echo "$LABEL" >> models.txt
-          grep -h "luci-app-" "$OUT"/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u >> plugins.txt
-          local f n sz u
-          for f in "$OUT"/*.bin; do
-            [ -f "$f" ] || continue
-            n=$(basename "$f")
-            sz=$(du -h "$f" | cut -f1)
-            u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
-            echo "| **${LABEL}** | ${n} | [${sz}](${MIRROR}${u}) |" >> rows.txt
-          done
-          rm -f "$OUT"/*.manifest
-        }
+        echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+        cd "$GITHUB_WORKSPACE/openwrt"
+        git reset --hard HEAD >/dev/null
+        git clean -fdx >/dev/null 2>&1 || true
+        sudo mkdir -p /mnt/openwrt/{dl,staging_dir,build_dir}
+        sudo chown -R "$USER:$GROUPS" /mnt/openwrt
+        ln -sfn /mnt/openwrt/dl dl
+        ln -sfn /mnt/openwrt/staging_dir staging_dir
+        ln -sfn /mnt/openwrt/build_dir build_dir
+        cd "$GITHUB_WORKSPACE"
+        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
+        chmod +x diy-part6.sh diy-part3.sh
+        ( cd openwrt && "$GITHUB_WORKSPACE/diy-part6.sh" )
+        ( cd openwrt && ./scripts/feeds update -a && ./scripts/feeds install -a -f )
         : > models.txt
         : > plugins.txt
         : > rows.txt
-        build_fw 7628D config/hlk7628d.config diy-part6.sh "HILINK HLK-7628DNA WIFI路由模块"
-        build_fw 7628N config/hlk7628n.config diy-part3.sh "HILINK HLK-7628N WIFI路由模块"
-        echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+
+    - name: 下载源码包
+      id: download
+      run: |
+        cd "$GITHUB_WORKSPACE/openwrt"
+        cp -f "$GITHUB_WORKSPACE/config/hlk7628d.config" .config
+        grep -E '^CONFIG_PACKAGE_.*=y' "$GITHUB_WORKSPACE/config/hlk7628n.config" >> .config
+        make defconfig
+        make download -j8
+        find dl -size -1024c -delete
+
+    - name: 编译 7628D
+      id: build_7628d
+      env:
+        MIRROR: https://gh-proxy.com/
+      run: |
+        TAG="${{ steps.update.outputs.release_tag }}"
+        MIRROR="${MIRROR:-https://gh-proxy.com/}"
+        cd "$GITHUB_WORKSPACE/openwrt"
+        git checkout -- .
+        git clean -fd -- files 2>/dev/null || true
+        git clean -fd -- target/linux/ramips 2>/dev/null || true
+        cd "$GITHUB_WORKSPACE"
+        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
+        chmod +x diy-part6.sh
+        ( cd openwrt && "$GITHUB_WORKSPACE/diy-part6.sh" )
+        cp -fv config/hlk7628d.config openwrt/.config
+        ( cd openwrt && make defconfig )
+        ( cd openwrt && ( make -j$(nproc) || make -j4 V=s ) )
+        FWDIR="$GITHUB_WORKSPACE/openwrt/bin/targets/ramips/mt76x8"
+        OUT="$GITHUB_WORKSPACE/out-7628D"
+        mkdir -p "$OUT"
+        cp -f "$FWDIR"/*.bin "$OUT"/ 2>/dev/null || true
+        cp -f "$FWDIR"/*.manifest "$OUT"/ 2>/dev/null || true
+        mkdir -p "$GITHUB_WORKSPACE/configs"
+        cp -f openwrt/.config "$GITHUB_WORKSPACE/configs/7628D.config"
+        cp -f openwrt/feeds.conf.default "$GITHUB_WORKSPACE/configs/7628D.feeds.conf.default"
+        echo "fw_7628D=$OUT" >> "$GITHUB_OUTPUT"
+        LABEL="HILINK HLK-7628DNA WIFI路由模块"
+        echo "$LABEL" >> models.txt
+        grep -h "luci-app-" "$OUT"/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u >> plugins.txt
+        for f in "$OUT"/*.bin; do
+          [ -f "$f" ] || continue
+          n=$(basename "$f")
+          sz=$(du -h "$f" | cut -f1)
+          u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
+          echo "| **${LABEL}** | ${n} | [${sz}](${MIRROR}${u}) |" >> rows.txt
+        done
+        rm -f "$OUT"/*.manifest
+
+    - name: 编译 7628N
+      id: build_7628n
+      env:
+        MIRROR: https://gh-proxy.com/
+      run: |
+        TAG="${{ steps.update.outputs.release_tag }}"
+        MIRROR="${MIRROR:-https://gh-proxy.com/}"
+        cd "$GITHUB_WORKSPACE/openwrt"
+        git checkout -- .
+        git clean -fd -- files 2>/dev/null || true
+        git clean -fd -- target/linux/ramips 2>/dev/null || true
+        cd "$GITHUB_WORKSPACE"
+        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
+        chmod +x diy-part3.sh
+        ( cd openwrt && "$GITHUB_WORKSPACE/diy-part3.sh" )
+        rm -rf openwrt/bin/targets/ramips/mt76x8
+        cp -fv config/hlk7628n.config openwrt/.config
+        ( cd openwrt && make defconfig )
+        ( cd openwrt && ( make -j$(nproc) || make -j4 V=s ) )
+        FWDIR="$GITHUB_WORKSPACE/openwrt/bin/targets/ramips/mt76x8"
+        OUT="$GITHUB_WORKSPACE/out-7628N"
+        mkdir -p "$OUT"
+        cp -f "$FWDIR"/*.bin "$OUT"/ 2>/dev/null || true
+        cp -f "$FWDIR"/*.manifest "$OUT"/ 2>/dev/null || true
+        mkdir -p "$GITHUB_WORKSPACE/configs"
+        cp -f openwrt/.config "$GITHUB_WORKSPACE/configs/7628N.config"
+        cp -f openwrt/feeds.conf.default "$GITHUB_WORKSPACE/configs/7628N.feeds.conf.default"
+        echo "fw_7628N=$OUT" >> "$GITHUB_OUTPUT"
+        LABEL="HILINK HLK-7628N WIFI路由模块"
+        echo "$LABEL" >> models.txt
+        grep -h "luci-app-" "$OUT"/*.manifest 2>/dev/null | awk -F':' '{print $NF}' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -oP 'luci-app-[a-zA-Z0-9_-]+' | sort -u >> plugins.txt
+        for f in "$OUT"/*.bin; do
+          [ -f "$f" ] || continue
+          n=$(basename "$f")
+          sz=$(du -h "$f" | cut -f1)
+          u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
+          echo "| **${LABEL}** | ${n} | [${sz}](${MIRROR}${u}) |" >> rows.txt
+        done
+        rm -f "$OUT"/*.manifest
+
+    - name: 生成 release.txt
+      id: release
+      run: |
+        TAG="${{ steps.update.outputs.release_tag }}"
         {
           echo "## HLK-7628D / HLK-7628N OpenWrt 固件"
           echo ""
@@ -203,17 +265,17 @@ jobs:
 
     - name: Upload 7628D firmware directory
       uses: actions/upload-artifact@main
-      if: steps.build.outputs.fw_7628D != '' && !cancelled()
+      if: steps.build_7628d.outputs.fw_7628D != '' && !cancelled()
       with:
         name: OpenWrt_firmware_7628D
-        path: ${{ steps.build.outputs.fw_7628D }}/*
+        path: ${{ steps.build_7628d.outputs.fw_7628D }}/*
 
     - name: Upload 7628N firmware directory
       uses: actions/upload-artifact@main
-      if: steps.build.outputs.fw_7628N != '' && !cancelled()
+      if: steps.build_7628n.outputs.fw_7628N != '' && !cancelled()
       with:
         name: OpenWrt_firmware_7628N
-        path: ${{ steps.build.outputs.fw_7628N }}/*
+        path: ${{ steps.build_7628n.outputs.fw_7628N }}/*
 
     - name: Drop stale release with same tag
       if: success()
@@ -221,7 +283,7 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        TAG="${{ steps.build.outputs.release_tag }}"
+        TAG="${{ steps.update.outputs.release_tag }}"
         if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           echo "已删除同名旧 Release: $TAG"
@@ -230,16 +292,16 @@ jobs:
         fi
 
     - name: Upload to release
-      if: steps.build.outputs.release_tag != ''
+      if: steps.update.outputs.release_tag != ''
       uses: ncipollo/release-action@main
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        tag: ${{ steps.build.outputs.release_tag }}
+        tag: ${{ steps.update.outputs.release_tag }}
         commit: ${{ github.sha }}
         name: HLK-7628D / HLK-7628N
         bodyFile: release.txt
-        artifacts: ${{ steps.build.outputs.fw_7628D }}/**/*,${{ steps.build.outputs.fw_7628N }}/**/*
+        artifacts: ${{ steps.build_7628d.outputs.fw_7628D }}/**/*,${{ steps.build_7628n.outputs.fw_7628N }}/**/*
         artifactErrorsFailBuild: false
         allowUpdates: true
         draft: false
@@ -250,7 +312,7 @@ jobs:
       continue-on-error: true
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        SELF_TAG: ${{ steps.build.outputs.release_tag }}
+        SELF_TAG: ${{ steps.update.outputs.release_tag }}
       run: |
         R="$GITHUB_REPOSITORY"
         OK=$(gh api "repos/$R/releases/tags/$SELF_TAG" \
