@@ -18,3 +18,5 @@ echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSP
 # istore
 echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.default
 
+# 北大源
+cp -r "$GITHUB_WORKSPACE/scripts/files-an7581" "$GITHUB_WORKSPACE/openwrt/files"
