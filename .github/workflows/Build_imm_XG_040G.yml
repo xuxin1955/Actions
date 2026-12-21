@@ -16,7 +16,6 @@ on:
         type: boolean
 
 env:
-  FEEDS_CONF: feeds.conf.default
   DIY_P4_SH: diy-part4.sh
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
@@ -111,7 +110,6 @@ jobs:
 
     - name: DIY_P4
       run: |
-        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF openwrt/feeds.conf.default
         chmod +x $DIY_P4_SH
         cd openwrt
         $GITHUB_WORKSPACE/$DIY_P4_SH
