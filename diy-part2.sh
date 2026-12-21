@@ -71,3 +71,4 @@ cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/004-ovpn-backports-module-version.
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/090-linux7-fix-in_irq.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/090-linux7-fix-in_irq.patch"
 
+cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/091-aic8800-fix-nl80211-key-type.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/091-aic8800-fix-nl80211-key-type.patch"

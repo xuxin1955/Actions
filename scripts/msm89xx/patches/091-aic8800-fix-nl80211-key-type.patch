@@ -1,0 +1,29 @@
+--- a/src/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c
++++ b/src/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c
+@@ -2954,7 +2954,7 @@
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                                                  int link_id,
+ #endif
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr,
++                                 u8 key_index, enum nl80211_key_type pairwise, const u8 *mac_addr,
+                                  struct key_params *params)
+ {
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+@@ -3078,7 +3078,7 @@
+                                                                  int link_id,
+ #endif
+ 
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr,
++                                 u8 key_index, enum nl80211_key_type pairwise, const u8 *mac_addr,
+                                  void *cookie,
+                                  void (*callback)(void *cookie, struct key_params*))
+ {
+@@ -3102,7 +3102,7 @@
+                                                                  int link_id,
+ #endif
+ 
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr)
++                                 u8 key_index, enum nl80211_key_type pairwise, const u8 *mac_addr)
+ {
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+ #ifdef BUILD_OPENWRT
