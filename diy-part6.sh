@@ -15,16 +15,12 @@ cp -f "$GITHUB_WORKSPACE/scripts/image/mt76x8.mk" "target/linux/ramips/image/mt7
 mkdir -p "target/linux/ramips/mt76x8/base-files/etc/board.d/"
 cp -f "$GITHUB_WORKSPACE/scripts/image/02_network" "target/linux/ramips/mt76x8/base-files/etc/board.d/02_network"
 
-
 # hlk7628dna (LEDs配置)
 mkdir -p "target/linux/ramips/mt76x8/base-files/etc/board.d/"
 cp -f "$GITHUB_WORKSPACE/scripts/image/01_leds" "target/linux/ramips/mt76x8/base-files/etc/board.d/01_leds"
 
-
-
 # 北大源
 cp -r "$GITHUB_WORKSPACE/scripts/files-7628" "$GITHUB_WORKSPACE/openwrt/files"
-
 
 # QModem
 echo "src-git qmodem https://github.com/FUjr/QModem.git;main" >> "$GITHUB_WORKSPACE/openwrt/feeds.conf.default"
