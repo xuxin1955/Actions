@@ -294,7 +294,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
         tag: ${{ steps.update.outputs.release_tag }}
-        commit: ${{ github.sha }}
+        commit: ${{ github.ref_name }}
         name: HLK-7628D / HLK-7628N
         bodyFile: release.txt
         artifacts: ${{ steps.build_7628d.outputs.fw_7628D }}/**/*,${{ steps.build_7628n.outputs.fw_7628N }}/**/*

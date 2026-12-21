@@ -464,7 +464,7 @@ jobs:
       with:
         tag: ${{ steps.tag.outputs.release_tag }}
         name: ${{ steps.tag.outputs.release_name }}
-        commit: ${{ github.sha }}
+        commit: ${{ github.ref_name }}
         bodyFile: release.txt
         artifacts: ${{ env.FIRMWARE }}/*
         allowUpdates: true

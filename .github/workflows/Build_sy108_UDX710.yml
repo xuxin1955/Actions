@@ -323,7 +323,7 @@ jobs:
       with:
         name: ${{ steps.tag.outputs.release_name }}
         tag: ${{ steps.tag.outputs.release_tag }}
-        commit: ${{ github.sha }}
+        commit: ${{ github.ref_name }}
         bodyFile: release.txt
         artifacts: |
           firmware/*
