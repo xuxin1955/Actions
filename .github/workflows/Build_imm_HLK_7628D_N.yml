@@ -123,6 +123,7 @@ jobs:
         : > rows.txt
         : > usbnet.txt
         : > wifidrivers.txt
+        : > kernelver.txt
 
     - name: 下载源码包
       id: download
@@ -172,6 +173,7 @@ jobs:
           u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
           echo "| **${LABEL}** | ${n} | [${sz}](${MIRROR}${u}) |" >> rows.txt
         done
+        grep -h "kmod-usb2" "$OUT"/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 > kernelver.txt || true
         rm -f "$OUT"/*.manifest
 
     - name: 编译 7628N
@@ -213,17 +215,19 @@ jobs:
           u="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${n}"
           echo "| **${LABEL}** | ${n} | [${sz}](${MIRROR}${u}) |" >> rows.txt
         done
+        grep -h "kmod-usb2" "$OUT"/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 > kernelver.txt || true
         rm -f "$OUT"/*.manifest
 
     - name: 生成 release.txt
       id: release
       run: |
         TAG="${{ steps.update.outputs.release_tag }}"
+        KERNEL_VERSION="$(cat kernelver.txt 2>/dev/null)"
         {
           echo "## HLK-7628D / HLK-7628N OpenWrt 固件"
           echo ""
           echo "- 编译时间: $(date +"%Y-%m-%d %H:%M")"
-          echo "- 内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
+          echo "- 内核版本: ${KERNEL_VERSION:-未知}"
           echo "- 管理地址: 192.168.10.1"
           echo "- 默认账号: root / 空密码"
           echo "- 源码: ${REPO_URL}"
