@@ -18,7 +18,6 @@ on:
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt
   REPO_BRANCH: master
-  FEEDS_CONF: feeds.conf.default
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
@@ -116,7 +115,6 @@ jobs:
         ln -sfn /mnt/openwrt/staging_dir staging_dir
         ln -sfn /mnt/openwrt/build_dir build_dir
         cd "$GITHUB_WORKSPACE"
-        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
         chmod +x diy-part6.sh diy-part3.sh
         ( cd openwrt && "$GITHUB_WORKSPACE/diy-part6.sh" )
         ( cd openwrt && ./scripts/feeds update -a && ./scripts/feeds install -a -f )
@@ -146,7 +144,6 @@ jobs:
         git clean -fd -- files 2>/dev/null || true
         git clean -fd -- target/linux/ramips 2>/dev/null || true
         cd "$GITHUB_WORKSPACE"
-        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
         chmod +x diy-part6.sh
         ( cd openwrt && "$GITHUB_WORKSPACE/diy-part6.sh" )
         cp -fv config/hlk7628d.config openwrt/.config
@@ -185,7 +182,6 @@ jobs:
         git clean -fd -- files 2>/dev/null || true
         git clean -fd -- target/linux/ramips 2>/dev/null || true
         cd "$GITHUB_WORKSPACE"
-        [ -e "$FEEDS_CONF" ] && cp -f "$FEEDS_CONF" openwrt/feeds.conf.default
         chmod +x diy-part3.sh
         ( cd openwrt && "$GITHUB_WORKSPACE/diy-part3.sh" )
         rm -rf openwrt/bin/targets/ramips/mt76x8
