@@ -159,6 +159,7 @@ jobs:
           echo "## HLK-7628D / HLK-7628N OpenWrt 固件"
           echo ""
           echo "- 编译时间: $(date +"%Y-%m-%d %H:%M")"
+          echo "- 内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
           echo "- 管理地址: 192.168.10.1"
           echo "- 默认账号: root / 空密码"
           echo "- 源码: ${REPO_URL}"

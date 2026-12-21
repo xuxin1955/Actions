@@ -201,14 +201,14 @@ jobs:
         echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         echo "🚀 immortalwrt firmware for 迅雷下载宝 TB01/TB02" >> release.txt
         echo "----------------------" >> release.txt
-        echo "设备: 迅雷下载宝 TB01/TB02" >> release.txt
-        echo "时间: $(date +"%Y-%m-%d %H:%M")" >> release.txt
-        echo "内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
-        echo "源码仓库: ${{ env.REPO_URL }}" >> release.txt
-        echo "分支: ${{ env.REPO_BRANCH }}" >> release.txt
-        echo "管理地址: 192.168.10.1" >> release.txt
-        echo "登录账号: root" >> release.txt
-        echo "密码: 无" >> release.txt
+        echo "- 设备: 迅雷下载宝 TB01/TB02" >> release.txt
+        echo "- 时间: $(date +"%Y-%m-%d %H:%M")" >> release.txt
+        echo "- 内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
+        echo "- 源码仓库: ${{ env.REPO_URL }}" >> release.txt
+        echo "- 分支: ${{ env.REPO_BRANCH }}" >> release.txt
+        echo "- 管理地址: 192.168.10.1" >> release.txt
+        echo "- 登录账号: root" >> release.txt
+        echo "- 密码: 无" >> release.txt
         echo "" >> release.txt
         echo "<details>" >> release.txt
         echo "<summary>主要插件</summary>" >> release.txt
