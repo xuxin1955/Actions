@@ -188,7 +188,7 @@ jobs:
       id: tag
       if: always() && !cancelled()
       run: |
-        TAG=$(date +"%Y.%m.%d-%H%M")
+        TAG="SY108-$(date +"%Y.%m.%d-%H%M")"
         echo "release_tag=$TAG" >> $GITHUB_OUTPUT
         echo "release_name=SY108 华为5G通讯壳 ImmortalWrt 固件 (UDX710) $TAG" >> $GITHUB_OUTPUT
 
@@ -301,6 +301,20 @@ jobs:
         rm -f main-boot.bin sha256sums.txt
         ls -l
 
+    - name: Drop stale release with same tag
+      if: always() && !cancelled() && env.UPLOAD_RELEASE == 'true' && hashFiles('firmware/*.bin') != ''
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        TAG="${{ steps.tag.outputs.release_tag }}"
+        if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          echo "已删除同名旧 Release: $TAG"
+        else
+          echo "无同名旧 Release，跳过"
+        fi
+
     - name: Upload to release
       if: always() && !cancelled() && env.UPLOAD_RELEASE == 'true' && hashFiles('firmware/*.bin') != ''
       uses: ncipollo/release-action@main
@@ -309,6 +323,7 @@ jobs:
       with:
         name: ${{ steps.tag.outputs.release_name }}
         tag: ${{ steps.tag.outputs.release_tag }}
+        commit: ${{ github.sha }}
         bodyFile: release.txt
         artifacts: |
           firmware/*
@@ -319,24 +334,55 @@ jobs:
         draft: false
         prerelease: false
 
-    - name: Delete old workflow runs via GitHub API
-      if: always() && !cancelled()
+    - name: Cleanup old releases (keep current only)
+      if: success()
+      continue-on-error: true
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        RETAIN_DAYS: 2
-        KEEP_MINIMUM_RUNS: 2
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        SELF_TAG: ${{ steps.tag.outputs.release_tag }}
       run: |
-        API="https://api.github.com/repos/${{ github.repository }}/actions/workflows/Build_sy108_UDX710.yml/runs?per_page=100"
-        RUNS=$(curl -s -H "Authorization: token $GITHUB_TOKEN" "$API")
-        CUTOFF=$(date -d "-${RETAIN_DAYS} days" +%s)
-        DEL_IDS=$(echo "$RUNS" | jq -r --arg cutoff "$CUTOFF" --argjson keep "$KEEP_MINIMUM_RUNS" '
-          [.workflow_runs[]
-            | select(.status == "completed")
-            | select((.created_at | fromdateiso8601) < ($cutoff | tonumber))
-            | {id, created_at} ]
-          | sort_by(.created_at) | .[:-($keep)] | .[].id ' 2>/dev/null || true)
-        if [ -n "$DEL_IDS" ]; then
-          echo "$DEL_IDS" | while read -r run_id; do
-            curl -s -X DELETE -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run_id"
-          done
+        R="$GITHUB_REPOSITORY"
+        OK=$(gh api "repos/$R/releases/tags/$SELF_TAG" \
+          --jq '[.assets[]|select(.size>0)]|length' 2>/dev/null || echo 0)
+        if [ -z "$SELF_TAG" ] || [ "${OK:-0}" = "0" ]; then
+          echo "::warning::本次未产出有效固件(tag=${SELF_TAG:-none})，跳过清理，历史 Release 一律保留"
+          exit 0
         fi
+        echo "本次 Release 有效: $SELF_TAG，仅清理本项目 SY108-* 旧 Release"
+
+        gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' \
+        | grep -E '^SY108-' \
+        | grep -v -x -F "$SELF_TAG" \
+        | while read -r tag; do
+            [ -n "$tag" ] || continue
+            if gh release delete "$tag" --repo "$R" --yes --cleanup-tag; then
+              echo "Deleted release + tag: $tag"
+            else
+              echo "::warning::release $tag delete failed"
+            fi
+          done
+
+        comm -23 \
+          <(gh api "repos/$R/git/refs/tags" --paginate \
+              --jq '.[].ref|sub("^refs/tags/";"")' | grep -E '^SY108-' | sort -u) \
+          <(gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' | sort -u) |
+        while read -r tag; do
+          [ -n "$tag" ] || continue
+          gh api -X DELETE "repos/$R/git/refs/tags/$tag" >/dev/null 2>&1 \
+            && echo "Deleted orphan tag: $tag"
+        done
+
+    - name: Cleanup old workflow runs
+      if: success()
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        WF="${GITHUB_WORKFLOW_REF%%@*}"; WF="${WF##*/}"
+        gh run list -w "$WF" --status=completed --limit=1000 \
+          --json databaseId --jq ".[].databaseId | select(. != $GITHUB_RUN_ID)" |
+        while read -r id; do
+          gh run delete "$id" >/dev/null 2>&1 \
+            && echo "Deleted run $id" \
+            || echo "::warning::run $id delete failed"
+        done
