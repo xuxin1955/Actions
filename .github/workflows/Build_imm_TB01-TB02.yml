@@ -220,9 +220,9 @@ jobs:
         echo "" >> release.txt
         grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
         echo "" >> release.txt
-        echo "**USB 无线网卡**" >> release.txt
+        echo "**无线网卡驱动**" >> release.txt
         echo "" >> release.txt
-        grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | sed 's/^/- /' >> release.txt || true
+        grep -hoE 'kmod-[a-zA-Z0-9_-]+' ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | sort -u | grep -vE '^kmod-usb-net-' | grep -E 'wifi|wlan|80211|rtw8|rtw9|rtl(81|82|87|88)[0-9x]{2}|rtl8xxxu|mt(760[13]|7615|7663|76x|791|792|798|799)|aic8800|rsi91x|ath(5k|6kl|9k|10k|11k|12k)|^kmod-ath($|-)|iwl|brcm|b43|bcma|mwifiex|wl1[28]|wlcore|mwl|libertas|wilc|zd1211|r8188|rt2500|rt2800|rt61|rt73|p54|prism|carl9170|ar5523|8192|8188|8821|8812|8822|8723' | grep -vE '(-common|-firmware(-.*)?|-core|-connac|-lib|-mmio|-btusb)$|^kmod-(cfg80211|mac80211|lib80211|mac80211-hwsim|rtlwifi(-.*)?|brcmutil|bcma|rtw8[89]|rtw8[89]-(usb|pci|sdio)|mt792x-usb|mt76x02-usb|mt7663-usb-sdio|ath)$|^kmod-rt2x00-' | sed 's/^/- /' >> release.txt || true
         echo "" >> release.txt
         echo "</details>" >> release.txt
         
