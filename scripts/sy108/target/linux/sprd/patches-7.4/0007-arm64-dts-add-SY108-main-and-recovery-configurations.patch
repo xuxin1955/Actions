@@ -1,0 +1,8 @@
+diff --git a/arch/arm64/boot/dts/sprd/Makefile b/arch/arm64/boot/dts/sprd/Makefile
+--- a/arch/arm64/boot/dts/sprd/Makefile
++++ b/arch/arm64/boot/dts/sprd/Makefile
+@@ -4,3 +4,4 @@
+ 			sp9863a-1h10.dtb	\
+ 			ums512-1h10.dtb		\
+ 			ums9620-2h10.dtb
++dtb-$(CONFIG_ARCH_SPRD) += udx710-sy108.dtb udx710-sy108-recovery.dtb

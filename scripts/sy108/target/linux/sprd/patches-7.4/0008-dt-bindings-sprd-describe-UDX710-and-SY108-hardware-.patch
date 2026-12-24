@@ -1,0 +1,2303 @@
+diff --git a/Documentation/ABI/testing/sysfs-bus-serial-sy108-mcu b/Documentation/ABI/testing/sysfs-bus-serial-sy108-mcu
+--- a/Documentation/ABI/testing/sysfs-bus-serial-sy108-mcu
++++ b/Documentation/ABI/testing/sysfs-bus-serial-sy108-mcu
+@@ -0,0 +1,31 @@
++What:           /sys/bus/serial/devices/.../event
++Date:           October 2026
++Contact:        linux-iio@vger.kernel.org
++Description:
++                Read-only SY108 MCU event snapshot. It reports "none" before
++                any event, otherwise "seq=<number> kind=poweroff|usb-reset".
++                A power request awaiting orderly shutdown takes precedence
++                over the latest USB event, including during early boot.
++
++                The driver emits a change uevent with MCU_EVENT and MCU_SEQ.
++                USB ACKs are sent by the driver before the uevent. A pending
++                power ACK is attempted only from the SYS_POWER_OFF blocking
++                reboot notifier, before UART device shutdown. There is no
++                userspace ACK attribute. A restart does not send a power ACK.
++
++What:           /sys/bus/serial/devices/.../firmware_version
++Date:           October 2026
++Contact:        linux-iio@vger.kernel.org
++Description:
++                Read-only MCU firmware version returned by the UART protocol.
++                A transport error is returned to the reader.
++
++What:           /sys/bus/serial/devices/.../status
++Date:           October 2026
++Contact:        linux-iio@vger.kernel.org
++Description:
++                Read-only transport counters, including received frames,
++                protocol errors, ADC requests, timeouts, MCU events and ACK
++                attempts. last_ack_error is the result of the last UART write.
++                A completed write and transmit drain do not prove receipt by
++                the MCU. ADC3..5 use the standard IIO raw voltage attributes.
+diff --git a/Documentation/ABI/testing/sysfs-udx710-cellular-session b/Documentation/ABI/testing/sysfs-udx710-cellular-session
+--- a/Documentation/ABI/testing/sysfs-udx710-cellular-session
++++ b/Documentation/ABI/testing/sysfs-udx710-cellular-session
+@@ -0,0 +1,21 @@
++What:           /sys/bus/platform/devices/89600000.sipa-dele/cp_session
++Date:           October 2026
++Contact:        UDX710 AP-side port maintainers
++Description:
++                Read-only ASCII line:
++                "1 dst channel generation connected restart_blocked error\n".
++                The first six fields are decimal u32; error is signed decimal
++                errno (zero or negative). dst/channel identify the selected CP
++                delegator (UDX710 PSCP dst5, SIPA channel120). The software epoch,
++                connected and restart_blocked fields are sampled under the
++                existing delegator lock, with the sticky atomic error sampled
++                within that interval. No transport messages or MMIO are read.
++                connected reports the AP control-channel state, not a hardware
++                grant or network-ready result. restart_blocked or nonzero error
++                requires stopping dependent user processes and the documented
++                cold-machine recovery, without attempting CP-only restart.
++                Before the first connected observation, generation can change
++                during initial handshake. After a baseline is armed, a changed
++                generation or lost connection invalidates the observed session.
++                The sysfs file disappears on provider removal; this is an error,
++                never a reset-to-zero or newly authenticated session.
+diff --git a/Documentation/devicetree/bindings/arm/cpus.yaml b/Documentation/devicetree/bindings/arm/cpus.yaml
+--- a/Documentation/devicetree/bindings/arm/cpus.yaml
++++ b/Documentation/devicetree/bindings/arm/cpus.yaml
+@@ -39,6 +39,10 @@
+   described below.
+ 
+ properties:
++  cpufreq-data-v1:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Legacy Orca cluster parameters for the secure DVFS firmware.
++
+   reg:
+     maxItems: 1
+     description: >
+diff --git a/Documentation/devicetree/bindings/arm/sprd/sprd,sysdump.yaml b/Documentation/devicetree/bindings/arm/sprd/sprd,sysdump.yaml
+--- a/Documentation/devicetree/bindings/arm/sprd/sprd,sysdump.yaml
++++ b/Documentation/devicetree/bindings/arm/sprd/sprd,sysdump.yaml
+@@ -0,0 +1,39 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/arm/sprd/sprd,sysdump.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum bootloader system dump memory selection
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  The installed bootloader finds /sprd-sysdump by path and reads the selected
++  physical memory and reserved-region phandles during dump collection. The
++  legacy property names are part of that interface.
++
++select:
++  properties:
++    $nodename:
++      const: sprd-sysdump
++  required: [$nodename]
++
++properties:
++  memory-region:
++    description: Physical memory node selected by the bootloader.
++    maxItems: 1
++  memory-region-re:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description: Reserved-region handles used by the legacy dump collector.
++  memory-region-se:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description: Optional separately selected dump regions.
++  version:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Legacy dump format selector; absent means version zero.
++
++required: [memory-region]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/arm/sprd/sprd.yaml b/Documentation/devicetree/bindings/arm/sprd/sprd.yaml
+--- a/Documentation/devicetree/bindings/arm/sprd/sprd.yaml
++++ b/Documentation/devicetree/bindings/arm/sprd/sprd.yaml
+@@ -40,6 +40,10 @@
+               - sprd,ums9620-2h10
+           - const: sprd,ums9620
+ 
++      - items:
++          - const: sprd,sy108
++          - const: sprd,udx710
++
+ additionalProperties: true
+ 
+ ...
+diff --git a/Documentation/devicetree/bindings/clock/sprd,orca-clk.yaml b/Documentation/devicetree/bindings/clock/sprd,orca-clk.yaml
+--- a/Documentation/devicetree/bindings/clock/sprd,orca-clk.yaml
++++ b/Documentation/devicetree/bindings/clock/sprd,orca-clk.yaml
+@@ -0,0 +1,90 @@
++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/clock/sprd,orca-clk.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca clock controllers
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++  - Chunyan Zhang <zhang.lyra@gmail.com>
++
++description: |
++  Clock controllers for the nine public Orca providers and the SP-AHB
++  provider on Spreadtrum Orca (UDX710). The SP-AHB provider exposes clock
++  ID 0, the SP UART0 gate. IDs are defined in
++  dt-bindings/clock/sprd,orca-clk.h.
++
++  The SP-AHB controller has a 0x3000-byte register window. Its UART gate
++  uses bit 9 at offset 0, with set and clear aliases at offsets 0x1000
++  and 0x2000. Preserve unused-clock state because firmware may also use
++  this domain. Registering this provider does not establish UART interrupt
++  ownership or implement the pmsys notification protocol.
++
++  The current port retains global CCF parent-name lookup. The supplied board
++  uses roots named ext-26m, ext-32k and rco-100m. The clocks property records
++  the BSP connection but is not a generic replacement for those name-based
++  dependencies. An arbitrary differently named clock phandle is not enough.
++  clk-12m remains unresolved for two AON USB reference mux inputs. See the
++  source guards for controls that are registered but not safe to program.
++
++properties:
++  compatible:
++    enum:
++      - sprd,orca-pmu-gate
++      - sprd,orca-g3-pll
++      - sprd,orca-apcpu-clk
++      - sprd,orca-apahb-gate
++      - sprd,orca-ap-clk
++      - sprd,orca-apapb-gate
++      - sprd,orca-ipa-gate
++      - sprd,orca-spahb-gate
++      - sprd,orca-aon-clk
++      - sprd,orca-aon-gate
++
++  reg:
++    maxItems: 1
++
++  sprd,syscon:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Syscon that owns the controller registers.
++
++  clocks:
++    maxItems: 1
++    description: Board 26 MHz reference; current driver retains CCF name lookup.
++
++  '#clock-cells':
++    const: 1
++
++required:
++  - compatible
++  - clocks
++  - '#clock-cells'
++
++oneOf:
++  - required: [reg]
++  - required: ['sprd,syscon']
++
++allOf:
++  - if:
++      properties:
++        compatible:
++          const: sprd,orca-spahb-gate
++    then:
++      required: [reg]
++      properties:
++        sprd,syscon: false
++
++additionalProperties: false
++
++examples:
++  - |
++    clock-controller@21100000 {
++        compatible = "sprd,orca-ap-clk";
++        reg = <0x21100000 0x1000>;
++        clocks = <&ext_26m>;
++        #clock-cells = <1>;
++    };
++...
+diff --git a/Documentation/devicetree/bindings/cpufreq/sprd,orca-cluster.yaml b/Documentation/devicetree/bindings/cpufreq/sprd,orca-cluster.yaml
+--- a/Documentation/devicetree/bindings/cpufreq/sprd,orca-cluster.yaml
++++ b/Documentation/devicetree/bindings/cpufreq/sprd,orca-cluster.yaml
+@@ -0,0 +1,35 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/cpufreq/sprd,orca-cluster.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca legacy CPU cluster firmware parameters
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Parameters consumed through the CPU cpufreq-data-v1 phandle by the Orca
++  secure-firmware DVFS driver. These are configuration arguments to the
++  firmware service, not a static voltage/frequency table.
++
++select:
++  properties:
++    $nodename:
++      const: cpufreq-clus0
++  required: [$nodename]
++
++properties:
++  voltage-step:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Firmware CONFIG voltage argument in microvolts.
++  tuning-latency-us: true
++  boost-duration:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    const: 0
++    description: Legacy boot boost interval; not supported by the SIP driver.
++
++required: [voltage-step, tuning-latency-us, boost-duration]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/devfreq/sprd,orca-ddr.yaml b/Documentation/devicetree/bindings/devfreq/sprd,orca-ddr.yaml
+--- a/Documentation/devicetree/bindings/devfreq/sprd,orca-ddr.yaml
++++ b/Documentation/devicetree/bindings/devfreq/sprd,orca-ddr.yaml
+@@ -0,0 +1,28 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/devfreq/sprd,orca-ddr.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca firmware DDR frequency interface
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  The DDR driver queries the frequency table and current state through the
++  PM_SYS SIPC control channel. Firmware owns frequency selection and training;
++  this interface exposes monitoring through devfreq. No MMIO OPP table is
++  supplied by this node.
++
++properties:
++  compatible:
++    const: sprd,dfs
++  freq-num:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    description: Number of entries in the peer firmware's frequency table.
++
++required: [compatible, freq-num]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/iio/adc/meig,sy108-mcu.yaml b/Documentation/devicetree/bindings/iio/adc/meig,sy108-mcu.yaml
+--- a/Documentation/devicetree/bindings/iio/adc/meig,sy108-mcu.yaml
++++ b/Documentation/devicetree/bindings/iio/adc/meig,sy108-mcu.yaml
+@@ -0,0 +1,53 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/iio/adc/meig,sy108-mcu.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: SY108 board management MCU
++
++description: |
++  The SY108 MCU communicates over a 115200 baud, 8N1 UART. It exposes
++  ADC channels 3 through 5 and reports board power and USB reset requests.
++  The reset and wake GPIOs retain the levels required by the board firmware.
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++allOf:
++  - $ref: /schemas/serial/serial-peripheral-props.yaml#
++
++properties:
++  compatible:
++    const: meig,sy108-mcu
++
++  rst-mcu-gpios:
++    maxItems: 1
++    description: MCU reset line, held low during normal operation.
++
++  wkup-mcu-gpios:
++    maxItems: 1
++    description: MCU wake line, held high during normal operation.
++
++  '#io-channel-cells':
++    const: 1
++    description: ADC channel number, from 3 through 5.
++
++required:
++  - compatible
++  - rst-mcu-gpios
++  - wkup-mcu-gpios
++  - '#io-channel-cells'
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    serial {
++        mcu {
++            compatible = "meig,sy108-mcu";
++            rst-mcu-gpios = <&gpio 70 0>;
++            wkup-mcu-gpios = <&gpio 71 0>;
++            #io-channel-cells = <1>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml b/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
+--- a/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
++++ b/Documentation/devicetree/bindings/mfd/sprd,sc2731.yaml
+@@ -58,6 +58,15 @@
+       - $ref: /schemas/regulator/sprd,sc2730-regulator.yaml#
+       - $ref: /schemas/regulator/sprd,sc2731-regulator.yaml#
+ 
++  syscon@1800:
++    $ref: /schemas/mfd/sprd,sc27xx-syscon.yaml#
++
++  watchdog@40:
++    $ref: /schemas/watchdog/sprd,sc2730-wdt.yaml#
++
++  poweroff@1820:
++    $ref: /schemas/power/reset/sprd,sc2730-poweroff.yaml#
++
+ patternProperties:
+   "^adc@[0-9a-f]+$":
+     type: object
+diff --git a/Documentation/devicetree/bindings/mfd/sprd,sc27xx-syscon.yaml b/Documentation/devicetree/bindings/mfd/sprd,sc27xx-syscon.yaml
+--- a/Documentation/devicetree/bindings/mfd/sprd,sc27xx-syscon.yaml
++++ b/Documentation/devicetree/bindings/mfd/sprd,sc27xx-syscon.yaml
+@@ -0,0 +1,30 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/mfd/sprd,sc27xx-syscon.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum SC2730 legacy analog system registers
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Legacy SC2730 descriptor for analog chip identification, charger detection
++  and charger control. Register addresses are offsets in the parent ADI regmap.
++  The SC2730 global register map names offsets 0x1800, 0x1ba0 and 0x1b98 as
++  CHIP_ID_LOW, CHGR_DET_FGU_CTRL and CHGR_CTRL respectively. This node is kept
++  as a hardware description; Linux functional children use the parent regmap.
++
++properties:
++  compatible:
++    const: sprd,sc27xx-syscon
++  reg:
++    items:
++      - description: Chip identification low register.
++      - description: Charger detection and fuel gauge control register.
++      - description: Charger control register.
++
++required: [compatible, reg]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/mfd/sprd,udx710-syscon.yaml b/Documentation/devicetree/bindings/mfd/sprd,udx710-syscon.yaml
+--- a/Documentation/devicetree/bindings/mfd/sprd,udx710-syscon.yaml
++++ b/Documentation/devicetree/bindings/mfd/sprd,udx710-syscon.yaml
+@@ -0,0 +1,51 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/mfd/sprd,udx710-syscon.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc UDX710 system and analog register banks
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Register banks shared by the UDX710 clock, reset, PHY and coprocessor
++  controllers. The AP/PMU/AON compatibles are retained platform interfaces.
++  The analog G0/G1/G2/G3/G4/G5/G8/G9/G10/G11 and AP interrupt banks follow the
++  UDX710 register map; each AP interrupt bank has the same register layout.
++
++properties:
++  compatible:
++    items:
++      - enum:
++          - sprd,sys-ap-ahb
++          - sprd,sys-ap-apb
++          - sprd,sys-ap-ipa-ahb
++          - sprd,sys-pmu-apb
++          - sprd,sys-aon-apb
++          - sprd,udx710-anlg-g0-syscon
++          - sprd,udx710-anlg-g1-syscon
++          - sprd,udx710-anlg-g10-syscon
++          - sprd,udx710-anlg-g11-syscon
++          - sprd,udx710-anlg-g2-syscon
++          - sprd,udx710-anlg-g3-syscon
++          - sprd,udx710-anlg-g4-syscon
++          - sprd,udx710-anlg-g5-syscon
++          - sprd,udx710-anlg-g8-syscon
++          - sprd,udx710-anlg-g9-syscon
++          - sprd,udx710-ap-intc-syscon
++          - sprd,udx710-audcp-ahb-syscon
++          - sprd,udx710-audcp-apb-syscon
++          - sprd,udx710-dmc-mpu-syscon
++          - sprd,udx710-pub-apb-syscon
++      - const: syscon
++  reg:
++    maxItems: 1
++  '#syscon-cells':
++    const: 2
++    description: Register offset and bit mask for legacy syscon specifiers.
++
++required: [compatible, reg]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/mtd/sprd,orca-nandc.yaml b/Documentation/devicetree/bindings/mtd/sprd,orca-nandc.yaml
+--- a/Documentation/devicetree/bindings/mtd/sprd,orca-nandc.yaml
++++ b/Documentation/devicetree/bindings/mtd/sprd,orca-nandc.yaml
+@@ -0,0 +1,56 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/mtd/sprd,orca-nandc.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca NAND flash controller
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Orca parallel NAND controller with hardware BCH ECC. The nine clocks name
++  the NAND/ECC sources, selectable SDR/DDR parents and their separate gates.
++  The current controller interface attaches one NAND chip at chip select zero.
++
++allOf:
++  - $ref: nand-controller.yaml#
++
++properties:
++  compatible:
++    const: sprd,orca-nandc
++  reg:
++    maxItems: 1
++  interrupts:
++    maxItems: 1
++  clocks:
++    maxItems: 9
++  clock-names:
++    items:
++      - const: nandc_clk
++      - const: nandc_ecc_clk
++      - const: nandc_parent_sdr
++      - const: nandc_parent_ddr
++      - const: nandc_ahb_enable
++      - const: nandc_ecc_enable
++      - const: nandc_26m_enable
++      - const: nandc_1x_enable
++      - const: nandc_2x_enable
++  sprd,random-mode:
++    type: boolean
++    description: Enable the controller data randomizer for the board NAND format.
++
++patternProperties:
++  '^nand@[0-9a-f]+$':
++    type: object
++    $ref: raw-nand-chip.yaml#
++    properties:
++      reg:
++        items:
++          - const: 0
++    unevaluatedProperties: false
++
++required: [compatible, reg, clocks, clock-names]
++unevaluatedProperties: false
+diff --git a/Documentation/devicetree/bindings/net/sprd,orca-sipa-delegate.yaml b/Documentation/devicetree/bindings/net/sprd,orca-sipa-delegate.yaml
+--- a/Documentation/devicetree/bindings/net/sprd,orca-sipa-delegate.yaml
++++ b/Documentation/devicetree/bindings/net/sprd,orca-sipa-delegate.yaml
+@@ -0,0 +1,50 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/net/sprd,orca-sipa-delegate.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc ORCA SIPA CP resource delegate
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  The delegate registers the CP producer and exchanges its resource
++  request, grant and release messages over SIPC. SIPA and SIPC binding
++  does not imply that CP has granted a resource request.
++
++properties:
++  compatible:
++    enum:
++      - sprd,orca-sipa-delegate
++      - sprd,roc1-sipa-delegate
++  reg:
++    maxItems: 2
++  reg-names:
++    items:
++      - const: mem-base
++      - const: reg-base
++  sprd,sipa:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: SIPA supplying the resource manager and shared FIFOs.
++  sprd,cp-transport:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: PSCP SIPC transport used for resource protocol messages.
++  sprd,ul-fifo-depth:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Number of descriptors in the CP uplink FIFO.
++  sprd,dl-fifo-depth:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Number of descriptors in the CP downlink FIFO.
++
++required:
++  - compatible
++  - reg
++  - reg-names
++  - sprd,sipa
++  - sprd,cp-transport
++  - sprd,ul-fifo-depth
++  - sprd,dl-fifo-depth
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/net/sprd,orca-sipa.yaml b/Documentation/devicetree/bindings/net/sprd,orca-sipa.yaml
+--- a/Documentation/devicetree/bindings/net/sprd,orca-sipa.yaml
++++ b/Documentation/devicetree/bindings/net/sprd,orca-sipa.yaml
+@@ -0,0 +1,98 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/net/sprd,orca-sipa.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc ORCA and ROC1 SIPA packet accelerator
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  SIPA owns the hardware packet FIFOs and resource manager. ORCA uses a
++  local CP producer; a PCIe transport can be explicitly selected for
++  platforms that route packets through PCIe. Producer registration and
++  resource grants are performed by the corresponding runtime delegate.
++
++properties:
++  compatible:
++    enum:
++      - sprd,orca-sipa
++      - sprd,roc1-sipa
++  reg:
++    maxItems: 2
++  reg-names:
++    items:
++      - const: glb-base
++      - const: iram-base
++  interrupts:
++    maxItems: 1
++  interrupt-names:
++    const: local_ipa_irq
++  sprd,modem:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Modem remote processor that owns the cellular channels.
++  sprd,enable-syscon:
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    description: IPA enable syscon, register offset and enable bit mask.
++    items:
++      - items:
++          - description: Syscon phandle
++          - description: Register offset
++          - description: Enable bit mask
++  sprd,sipa-bypass-mode:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Hardware bypass mode selection.
++    enum: [0, 1]
++  sprd,tft-mode:
++    type: boolean
++    description: Use the traffic flow template mode.
++  sprd,wiap-ul-dma:
++    type: boolean
++    description: Use Wi-Fi AP uplink DMA.
++  sprd,need-through-pcie:
++    type: boolean
++    description: Route the remote USB producer through PCIe.
++  sprd,cp-transport:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: PCIe SIPC transport for a remote USB resource producer.
++  sprd,from-pcie-no-mac:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Legacy receive PCIe framing flag.
++    enum: [0, 1]
++  sprd,to-pcie-no-mac:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Legacy transmit PCIe framing flag.
++    enum: [0, 1]
++  vpower-supply:
++    description: Power supply for a standalone SIPA subsystem.
++
++patternProperties:
++  '^sprd,(usb|cp|wifi|ap-eth|ap-ip)-(dl|ul)-(tx|rx)$':
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: FIFO location (zero for DDR, one for IRAM) and descriptor count.
++    items:
++      - enum: [0, 1]
++      - minimum: 0
++
++required:
++  - compatible
++  - reg
++  - reg-names
++  - interrupts
++  - interrupt-names
++  - sprd,enable-syscon
++
++allOf:
++  - if:
++      required:
++        - sprd,need-through-pcie
++    then:
++      required:
++        - sprd,cp-transport
++    else:
++      properties:
++        sprd,cp-transport: false
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/net/sprd,udx710-wwan-at.yaml b/Documentation/devicetree/bindings/net/sprd,udx710-wwan-at.yaml
+--- a/Documentation/devicetree/bindings/net/sprd,udx710-wwan-at.yaml
++++ b/Documentation/devicetree/bindings/net/sprd,udx710-wwan-at.yaml
+@@ -0,0 +1,38 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/net/sprd,udx710-wwan-at.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc UDX710 native SBUF AT streams
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  The PSCP SIPC destination 5 channel 6 contains 32 original shared-memory
++  rings with 2048-byte RX and TX areas per ring. Ring 0 carries unsolicited
++  AT notifications and ring 1 carries commands and responses. The remaining
++  ring slots remain part of the firmware layout. Both AT ports belong to
++  the same modem as the SIPA data links.
++
++properties:
++  compatible:
++    const: sprd,udx710-wwan-at
++
++  sprd,modem:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Modem platform device shared with the SIPA WWAN links.
++
++required:
++  - compatible
++  - sprd,modem
++
++additionalProperties: false
++
++examples:
++  - |
++    modem-at {
++        compatible = "sprd,udx710-wwan-at";
++        sprd,modem = <&modem>;
++    };
+diff --git a/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml b/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
+--- a/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
++++ b/Documentation/devicetree/bindings/nvmem/sprd,orca-efuse.yaml
+@@ -0,0 +1,81 @@
++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/nvmem/sprd,orca-efuse.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca public read-only eFuse
++
++description: |
++  The byte-addressed public region covers hardware blocks 2 through 46
++  inclusive (180 bytes). Offset zero maps to hardware block 2. All public
++  blocks use the redundant double-bit read mode. The 8-byte UID at offset
++  0xb4 maps hardware blocks 0 and 1 in double-bit mode, with bit 31 of each
++  word cleared as in the original UID format. Calibration offsets remain
++  unchanged. The resulting read-only NVMEM view is 188 bytes. The driver
++  provides no programming operation. Thermal calibration uses the standard NVMEM cell
++  bits property; no calibrated values are encoded in this binding.
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++  - Chunyan Zhang <zhang.lyra@gmail.com>
++
++properties:
++  compatible:
++    const: sprd,orca-efuse
++
++  reg:
++    maxItems: 1
++
++  clocks:
++    maxItems: 1
++
++  clock-names:
++    const: enable
++
++  hwlocks:
++    maxItems: 1
++
++  nvmem-layout:
++    $ref: layouts/fixed-layout.yaml#
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - clock-names
++  - hwlocks
++
++allOf:
++  - $ref: nvmem.yaml#
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/sprd,orca-clk.h>
++
++    efuse@63400000 {
++      compatible = "sprd,orca-efuse";
++      reg = <0x63400000 0x10000>;
++      clocks = <&aonapb_gate CLK_EFUSE_EB>;
++      clock-names = "enable";
++      hwlocks = <&hwlock 8>;
++      nvmem-layout {
++          compatible = "fixed-layout";
++          #address-cells = <1>;
++          #size-cells = <1>;
++
++          uid@b4 {
++            reg = <0xb4 0x8>;
++          };
++
++          /* Calibration cells */
++          thermal_calib: calib@98 {
++            reg = <0x98 0x4>;
++            bits = <1 7>;
++          };
++      };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml b/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
+--- a/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
++++ b/Documentation/devicetree/bindings/pci/sprd,orca-pcie.yaml
+@@ -0,0 +1,114 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/pci/sprd,orca-pcie.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca PCIe root complex
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++  - Chunyan Zhang <zhang.lyra@gmail.com>
++
++description: |
++  Orca integrates a DesignWare root complex and an application register
++  block in the DBI window. The transitional BSP sequence properties below
++  retain the exact board-provided PLL, sleep and PERST sequencing while
++  their ownership is converted to dedicated providers. They must not be
++  combined with another owner writing the same control bits.
++
++allOf:
++  - $ref: /schemas/pci/snps,dw-pcie.yaml#
++
++properties:
++  compatible:
++    const: sprd,orca-pcie
++
++  reg:
++    maxItems: 2
++
++  reg-names:
++    items:
++      - const: dbi
++      - const: config
++
++  num-lanes:
++    const: 1
++
++  num-vectors:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [32, 64, 96, 128, 160, 192, 224, 256]
++    description: Number of vectors in the integrated MSI receiver.
++
++  num-viewport:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Legacy BSP iATU window count; mainline detects the windows.
++    deprecated: true
++
++  interrupts:
++    maxItems: 1
++
++  interrupt-names:
++    const: msi
++
++  no-pcie:
++    type: boolean
++    description: Legacy board-disable flag; new boards should use status.
++    deprecated: true
++
++  dummy@0:
++    type: object
++    description: Legacy placement of the GIC MSI interrupt in the stock tree.
++    properties:
++      label:
++        const: msi_int
++      # The legacy width marker does not make this child a provider.
++      interrupt-controller: false
++      '#interrupt-cells':
++        const: 3
++        description: Legacy specifier-width marker matching the GIC parent.
++      interrupts:
++        maxItems: 1
++    required:
++      - label
++      - interrupts
++    additionalProperties: false
++    deprecated: true
++
++patternProperties:
++  '^sprd,pcie-(startup|shutdown|suspend|resume|aspml1p2)-syscons$':
++    $ref: /schemas/types.yaml#/definitions/phandle-array
++    minItems: 1
++    maxItems: 64
++    items:
++      items:
++        - description: Syscon provider
++        - description: Operation, 0 masked update, 1 forced masked write, 2 poll
++          minimum: 0
++          maximum: 2
++        - description: Delay after this operation, in milliseconds
++          maximum: 10000
++        - description: Aligned byte offset inside the syscon resource
++          multipleOf: 4
++        - description: Nonzero register mask
++          minimum: 1
++        - description: Value restricted to the mask
++    description: Ordered BSP syscon operations; poll has a bounded timeout.
++
++required:
++  - compatible
++  - reg
++  - reg-names
++  - num-lanes
++  - num-vectors
++  - sprd,pcie-startup-syscons
++  - sprd,pcie-shutdown-syscons
++  - sprd,pcie-suspend-syscons
++  - sprd,pcie-resume-syscons
++
++oneOf:
++  - required: [interrupts, interrupt-names]
++  - required: [dummy@0]
++
++unevaluatedProperties: false
+diff --git a/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml b/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
+--- a/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
++++ b/Documentation/devicetree/bindings/phy/sprd,orca-usb-phy.yaml
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/phy/sprd,orca-usb-phy.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: Spreadtrum Orca USB2 and USB3 analog PHY
++maintainers:
++  - Jiayong Yang <jiayong.yang@unisoc.com>
++description: |
++  Each instance contains both USB2 and USB3 functions. The same zero-cell
++  phandle is supplied for both DWC3 PHY inputs. USB0 has its own reset, while
++  USB1 shares a reset group with PAM. The driver holds shared analog settings
++  while either port is active and applies the fixed host/peripheral role to
++  each port separately. vdd-supply describes the PHY analog rail.
++properties:
++  compatible:
++    enum: ['sprd,orca1-ssphy0', 'sprd,orca1-ssphy1']
++  reg:
++    maxItems: 1
++  reg-names:
++    const: ssphy_glb_regs
++  '#phy-cells':
++    const: 0
++  resets:
++    maxItems: 1
++  vdd-supply: true
++  sprd,vdd-voltage:
++    description: PHY analog supply voltage in microvolts.
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1200000
++    maximum: 3750000
++  sprd,syscon-anag4:
++    description: Shared analog control register bank.
++    $ref: /schemas/types.yaml#/definitions/phandle
++  sprd,syscon-aon-apb:
++    description: Always-on APB control register bank used by the PHY.
++    $ref: /schemas/types.yaml#/definitions/phandle
++  sprd,syscon-ap-ahb:
++    description: AP AHB control register bank used by USB0.
++    $ref: /schemas/types.yaml#/definitions/phandle
++  sprd,syscon-ipa-ahb:
++    description: IPA AHB control register bank used by USB1.
++    $ref: /schemas/types.yaml#/definitions/phandle
++required:
++  - compatible
++  - '#phy-cells'
++  - resets
++  - vdd-supply
++  - sprd,vdd-voltage
++  - sprd,syscon-anag4
++  - sprd,syscon-aon-apb
++allOf:
++  - if:
++      properties:
++        compatible:
++          const: sprd,orca1-ssphy0
++    then:
++      required: ['sprd,syscon-ap-ahb']
++    else:
++      required: ['sprd,syscon-ipa-ahb']
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml b/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
+--- a/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
++++ b/Documentation/devicetree/bindings/pinctrl/sprd,orca-pinctrl.yaml
+@@ -0,0 +1,571 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/pinctrl/sprd,orca-pinctrl.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca (UDX710) Pin Controller
++
++maintainers:
++  - Bruce Chen <bruce.chen@unisoc.com>
++
++description: |
++  Orca exposes global control fields, 174 common pad registers starting at
++  offset 0x30, and 174 miscellaneous pad registers starting at offset 0x430.
++  The common and miscellaneous registers are spaced four bytes apart.
++  Global control fields retain the names and field layout of the vendor BSP.
++
++  Register layouts and pull resistor encodings differ from SC9860, so an
++  SC9860 fallback compatible is not valid. The controller has no interrupt
++  or GPIO-provider interface in this binding.
++
++  Sleep-domain bits 0 through 3 select AP, PUBCP, TGLDSP and AGDSP, matching
++  the implemented Orca BSP behavior. Further domains need hardware evidence.
++  Hardware-controlled sleep states do not imply that Linux controls CP or
++  DSP firmware or their power state.
++
++  In sleep-hardware-state nodes, output-enable and output-disable control
++  the sleep output buffer. The legacy BSP output-high and output-low both
++  enabled that buffer without selecting a signal level; use output-enable
++  when translating those legacy properties. Do not infer output voltage or
++  logic level from this operation.
++
++properties:
++  compatible:
++    const: sprd,orca-pinctrl
++
++  reg:
++    maxItems: 1
++
++patternProperties:
++  '^[a-z][a-z0-9-]*-pins$':
++    $ref: '#/$defs/pin-node'
++    unevaluatedProperties: false
++
++    properties:
++      input-enable: false
++      input-disable: false
++      output-enable: false
++      output-disable: false
++      bias-high-impedance: false
++      output-high: false
++      output-low: false
++
++      function:
++        enum: [func1, func2, func3, func4]
++
++      drive-strength:
++        enum: [2, 4, 6, 8, 10, 12, 14, 16, 20, 21, 24, 25, 27, 29, 31, 33]
++
++      input-schmitt-enable: true
++      input-schmitt-disable: true
++
++      bias-pull-up:
++        enum: [20000, 4700]
++
++      sprd,sleep-mode:
++        description: Mask of the four sleep domains documented above.
++        $ref: /schemas/types.yaml#/definitions/uint32
++        maximum: 15
++
++      sprd,control:
++        description: Value of a named global register bit field.
++        $ref: /schemas/types.yaml#/definitions/uint32
++
++    patternProperties:
++      '^[a-z][a-z0-9-]*-pins$':
++        $ref: '#/$defs/pin-node'
++        unevaluatedProperties: false
++        description: Independently referenced pad configuration beneath a mux group.
++        properties:
++          sprd,sleep-mode:
++            $ref: /schemas/types.yaml#/definitions/uint32
++            maximum: 15
++            description: Sleep-domain selector of the pad register.
++
++      '^[a-z][a-z0-9-]*-sleep$':
++        $ref: '#/$defs/pin-node'
++        unevaluatedProperties: false
++
++        properties:
++          sleep-hardware-state: true
++          bias-pull-up:
++            type: boolean
++          output-high: false
++          output-low: false
++          output-enable: true
++          output-disable: true
++          bias-high-impedance: true
++
++        required:
++          - sleep-hardware-state
++
++$defs:
++  pin-node:
++    type: object
++    allOf:
++      - $ref: /schemas/pinctrl/pincfg-node.yaml#
++      - $ref: /schemas/pinctrl/pinmux-node.yaml#
++
++    properties:
++      pins:
++        description: Named global fields or common and miscellaneous pads.
++        minItems: 1
++        maxItems: 416
++        items:
++          enum:
++            - ORCA_UART_INF6_SYS_SEL
++            - ORCA_UART_INF5_SYS_SEL
++            - ORCA_UART_INF4_SYS_SEL
++            - ORCA_UART_INF3_SYS_SEL
++            - ORCA_UART_INF2_INF3_LOOP
++            - ORCA_UART_INF2_INF4_LOOP
++            - ORCA_UART_INF2_SYS_SEL
++            - ORCA_UART_INF1_INF4_LOOP
++            - ORCA_UART_INF1_INF3_LOOP
++            - ORCA_UART_INF1_SYS_SEL
++            - ORCA_UART_INF0_SYS_SEL
++            - ORCA_IIS_INF4_INF3_LOOP
++            - ORCA_IIS_INF4_SYS_SEL
++            - ORCA_IIS_INF3_SYS_SEL
++            - ORCA_IIS_INF2_SYS_SEL
++            - ORCA_IIS_INF1_INF2_LOOP
++            - ORCA_IIS_INF1_SYS_SEL
++            - ORCA_IIS_INF0_INF2_LOOP
++            - ORCA_IIS_INF0_INF1_LOOP
++            - ORCA_IIS_INF0_SYS_SEL
++            - ORCA_SIM_INF2_SYS_SEL
++            - ORCA_SIM_INF1_SYS_SEL
++            - ORCA_SIM_INFO_SYS_SEL
++            - ORCA_SPI_INF3_SYS_SEL
++            - ORCA_SPI_INF2_SYS_SEL
++            - ORCA_SPI_INF1_SYS_SEL
++            - ORCA_SPI_INF0_SYS_SEL
++            - ORCA_IIC_INF4_SYS_SEL
++            - ORCA_IIC_INF3_SYS_SEL
++            - ORCA_IIC_INF2_SYS_SEL
++            - ORCA_IIC_INF1_SYS_SEL
++            - ORCA_IIC_INF0_SYS_SEL
++            - ORCA_SIM2_SYS_DLB_MODE
++            - ORCA_SIM1_SYS_DLB_MODE
++            - ORCA_SIM0_SYS_DLB_MODE
++            - ORCA_WDRST_OUT_SEL
++            - ORCA_SIMRST2_ISO_VALUE
++            - ORCA_SIMDA2_ISO_VALUE
++            - ORCA_SIMCLK2_ISO_VALUE
++            - ORCA_SIMRST1_ISO_VALUE
++            - ORCA_SIMDA1_ISO_VALUE
++            - ORCA_SIMCLK1_ISO_VALUE
++            - ORCA_SIMRST0_ISO_VALUE
++            - ORCA_SIMDA0_ISO_VALUE
++            - ORCA_SIMCLK0_ISO_VALUE
++            - ORCA_UART_USB_PHY_SEL
++            - ORCA_USB_PHY_DM_OE
++            - ORCA_USB_PHY_DP_OE
++            - ORCA_SP_EIC_DPAD3
++            - ORCA_SP_EIC_DPAD2
++            - ORCA_SP_EIC_DPAD1
++            - ORCA_SP_EIC_DPAD0
++            - ORCA_SP_EIC_DPAD7
++            - ORCA_SP_EIC_DPAD6
++            - ORCA_SP_EIC_DPAD5
++            - ORCA_SP_EIC_DPAD4
++            - ORCA_SD_DET_SEL
++            - ORCA_SIM1_DET_SEL
++            - ORCA_SIM0_DET_SEL
++            - ORCA_V3PS_SDOPBD_EB
++            - ORCA_V3PS_SIM1_BD_EB
++            - ORCA_V3PS_SIM0_BD_EB
++            - ORCA_AP_SIM0_BD_EB
++            - ORCA_AP_EMMC_BD_EB
++            - ORCA_AP_SDIO1_BD_EB
++            - ORCA_PSCP_SDIO_BD_EB
++            - ORCA_PSCP_SIM1_BD_EB
++            - ORCA_PSCP_SIM0_BD_EB
++            - ORCA_SPI0_CSN
++            - ORCA_SPI0_DO
++            - ORCA_SPI0_DI
++            - ORCA_SPI0_CLK
++            - ORCA_SPI2_CSN
++            - ORCA_SPI2_DO
++            - ORCA_SPI2_DI
++            - ORCA_SPI2_CLK
++            - ORCA_EMMC_RST
++            - ORCA_EMMC_CMD
++            - ORCA_EMMC_D0
++            - ORCA_EMMC_D3
++            - ORCA_EMMC_D2
++            - ORCA_EMMC_D5
++            - ORCA_EMMC_CLK
++            - ORCA_EMMC_DS
++            - ORCA_EMMC_D1
++            - ORCA_EMMC_D4
++            - ORCA_EMMC_D6
++            - ORCA_EMMC_D7
++            - ORCA_PCIE_CLKREQ
++            - ORCA_PCIE_RST
++            - ORCA_PCIE_WAKE
++            - ORCA_SD0_D3
++            - ORCA_SD0_D2
++            - ORCA_SD0_CMD
++            - ORCA_SD0_D0
++            - ORCA_SD0_D1
++            - ORCA_SD0_CLK
++            - ORCA_SD0_D4
++            - ORCA_SD0_DS
++            - ORCA_SD0_D5
++            - ORCA_SD0_D6
++            - ORCA_SD0_D7
++            - ORCA_RFSCK0_NR
++            - ORCA_RFSDA0_NR
++            - ORCA_RFSEN0_NR
++            - ORCA_RFSDA2_NR
++            - ORCA_RFSDA1_NR
++            - ORCA_RFSDA3_NR
++            - ORCA_RFCTL_NR0
++            - ORCA_RFCTL_NR1
++            - ORCA_RFCTL_NR2
++            - ORCA_RFCTL_NR3
++            - ORCA_RFCTL_NR4
++            - ORCA_RFCTL_NR5
++            - ORCA_RFCTL_NR6
++            - ORCA_RFCTL_NR7
++            - ORCA_RFCTL_NR8
++            - ORCA_RFCTL_NR9
++            - ORCA_RFCTL_NR10
++            - ORCA_RFCTL_NR11
++            - ORCA_RFCTL_NR12
++            - ORCA_RFCTL_NR13
++            - ORCA_RFCTL_NR14
++            - ORCA_RFCTL_NR15
++            - ORCA_RFFE2_SCK_NR
++            - ORCA_RFFE2_SDA_NR
++            - ORCA_RFFE3_SCK_NR
++            - ORCA_RFFE3_SDA_NR
++            - ORCA_RF_LVDS_ADDAC0_ON
++            - ORCA_RF_LVDS_ADDAC1_ON
++            - ORCA_RF_LVDS_ADDAC2_ON
++            - ORCA_RF_NR_LVDS_ADDAC0_ON
++            - ORCA_RF_NR_LVDS_ADDAC1_ON
++            - ORCA_RF_NR_LVDS_ADDAC2_ON
++            - ORCA_RFCTL0
++            - ORCA_RFCTL1
++            - ORCA_RFCTL2
++            - ORCA_RFCTL3
++            - ORCA_RFCTL4
++            - ORCA_RFCTL5
++            - ORCA_RFCTL6
++            - ORCA_RFCTL7
++            - ORCA_RFCTL8
++            - ORCA_RFCTL9
++            - ORCA_RFCTL10
++            - ORCA_RFCTL11
++            - ORCA_RFCTL12
++            - ORCA_RFCTL13
++            - ORCA_RFCTL14
++            - ORCA_RFCTL15
++            - ORCA_RFSCK0
++            - ORCA_RFSDA0
++            - ORCA_RFSEN0
++            - ORCA_RFSDA2
++            - ORCA_RFSDA1
++            - ORCA_RFSDA3
++            - ORCA_RFFE0_SCK
++            - ORCA_RFFE0_SDA
++            - ORCA_RFFE1_SCK
++            - ORCA_RFFE1_SDA
++            - ORCA_IIS0DI
++            - ORCA_IIS0DO
++            - ORCA_IIS0CLK
++            - ORCA_IIS0LRCK
++            - ORCA_SCL0
++            - ORCA_SDA0
++            - ORCA_SDA1
++            - ORCA_SCL1
++            - ORCA_SCL2
++            - ORCA_SDA2
++            - ORCA_KEYOUT0
++            - ORCA_KEYOUT1
++            - ORCA_KEYOUT2
++            - ORCA_KEYIN0
++            - ORCA_KEYIN1
++            - ORCA_KEYIN2
++            - ORCA_DTDO
++            - ORCA_DTDI
++            - ORCA_DTMS
++            - ORCA_DTCK
++            - ORCA_DRTCK
++            - ORCA_MTCK_ARM
++            - ORCA_MTMS_ARM
++            - ORCA_DTDO_1
++            - ORCA_DTDI_1
++            - ORCA_DTMS_1
++            - ORCA_DTCK_1
++            - ORCA_DRTCK_1
++            - ORCA_U1TXD
++            - ORCA_U1RXD
++            - ORCA_U2TXD
++            - ORCA_U2RXD
++            - ORCA_U5TXD
++            - ORCA_U5RXD
++            - ORCA_U0TXD
++            - ORCA_U0RXD
++            - ORCA_U0CTS
++            - ORCA_U0RTS
++            - ORCA_U4TXD
++            - ORCA_U4RXD
++            - ORCA_U3TXD
++            - ORCA_U3RXD
++            - ORCA_PTEST
++            - ORCA_EXT_RST_B
++            - ORCA_ADI_SCLK
++            - ORCA_CLK_32K
++            - ORCA_ANA_INT
++            - ORCA_ADI_D
++            - ORCA_AUD_SCLK
++            - ORCA_XTL_EN_BB
++            - ORCA_XTL_EN_CM4
++            - ORCA_DCDC_ARM0_EN
++            - ORCA_AUD_ADD0
++            - ORCA_XTL_EN_V3
++            - ORCA_AUD_ADSYNC
++            - ORCA_AUD_DAD0
++            - ORCA_XTL_EN_NR
++            - ORCA_AUD_DASYNC
++            - ORCA_AUD_DAD1
++            - ORCA_CHIP_SLEEP
++            - ORCA_CLK_AUX0
++            - ORCA_SD1_CLK
++            - ORCA_SD1_CMD
++            - ORCA_SD1_D0
++            - ORCA_SD1_D1
++            - ORCA_SD1_D2
++            - ORCA_SD1_D3
++            - ORCA_SD2_CMD
++            - ORCA_SD2_D0
++            - ORCA_SD2_D1
++            - ORCA_SD2_CLK
++            - ORCA_SD2_D2
++            - ORCA_SD2_D3
++            - ORCA_SIMCLK0
++            - ORCA_SIMDA0
++            - ORCA_SIMRST0
++            - ORCA_SIMCLK1
++            - ORCA_SIMDA1
++            - ORCA_SIMRST1
++            - ORCA_SIMCLK2
++            - ORCA_SIMDA2
++            - ORCA_SIMRST2
++            - ORCA_SPI0_CSN_MISC
++            - ORCA_SPI0_DO_MISC
++            - ORCA_SPI0_DI_MISC
++            - ORCA_SPI0_CLK_MISC
++            - ORCA_SPI2_CSN_MISC
++            - ORCA_SPI2_DO_MISC
++            - ORCA_SPI2_DI_MISC
++            - ORCA_SPI2_CLK_MISC
++            - ORCA_EMMC_RST_MISC
++            - ORCA_EMMC_CMD_MISC
++            - ORCA_EMMC_D0_MISC
++            - ORCA_EMMC_D3_MISC
++            - ORCA_EMMC_D2_MISC
++            - ORCA_EMMC_D5_MISC
++            - ORCA_EMMC_CLK_MISC
++            - ORCA_EMMC_DS_MISC
++            - ORCA_EMMC_D1_MISC
++            - ORCA_EMMC_D4_MISC
++            - ORCA_EMMC_D6_MISC
++            - ORCA_EMMC_D7_MISC
++            - ORCA_PCIE_CLKREQ_MISC
++            - ORCA_PCIE_RST_MISC
++            - ORCA_PCIE_WAKE_MISC
++            - ORCA_SD0_D3_MISC
++            - ORCA_SD0_D2_MISC
++            - ORCA_SD0_CMD_MISC
++            - ORCA_SD0_D0_MISC
++            - ORCA_SD0_D1_MISC
++            - ORCA_SD0_CLK_MISC
++            - ORCA_SD0_D4_MISC
++            - ORCA_SD0_DS_MISC
++            - ORCA_SD0_D5_MISC
++            - ORCA_SD0_D6_MISC
++            - ORCA_SD0_D7_MISC
++            - ORCA_RFSCK0_NR_MISC
++            - ORCA_RFSDA0_NR_MISC
++            - ORCA_RFSEN0_NR_MISC
++            - ORCA_RFSDA2_NR_MISC
++            - ORCA_RFSDA1_NR_MISC
++            - ORCA_RFSDA3_NR_MISC
++            - ORCA_RFCTL_NR0_MISC
++            - ORCA_RFCTL_NR1_MISC
++            - ORCA_RFCTL_NR2_MISC
++            - ORCA_RFCTL_NR3_MISC
++            - ORCA_RFCTL_NR4_MISC
++            - ORCA_RFCTL_NR5_MISC
++            - ORCA_RFCTL_NR6_MISC
++            - ORCA_RFCTL_NR7_MISC
++            - ORCA_RFCTL_NR8_MISC
++            - ORCA_RFCTL_NR9_MISC
++            - ORCA_RFCTL_NR10_MISC
++            - ORCA_RFCTL_NR11_MISC
++            - ORCA_RFCTL_NR12_MISC
++            - ORCA_RFCTL_NR13_MISC
++            - ORCA_RFCTL_NR14_MISC
++            - ORCA_RFCTL_NR15_MISC
++            - ORCA_RFFE2_SCK_NR_MISC
++            - ORCA_RFFE2_SDA_NR_MISC
++            - ORCA_RFFE3_SCK_NR_MISC
++            - ORCA_RFFE3_SDA_NR_MISC
++            - ORCA_RF_LVDS_ADDAC0_ON_MISC
++            - ORCA_RF_LVDS_ADDAC1_ON_MISC
++            - ORCA_RF_LVDS_ADDAC2_ON_MISC
++            - ORCA_RF_NR_LVDS_ADDAC0_ON_MISC
++            - ORCA_RF_NR_LVDS_ADDAC1_ON_MISC
++            - ORCA_RF_NR_LVDS_ADDAC2_ON_MISC
++            - ORCA_RFCTL0_MISC
++            - ORCA_RFCTL1_MISC
++            - ORCA_RFCTL2_MISC
++            - ORCA_RFCTL3_MISC
++            - ORCA_RFCTL4_MISC
++            - ORCA_RFCTL5_MISC
++            - ORCA_RFCTL6_MISC
++            - ORCA_RFCTL7_MISC
++            - ORCA_RFCTL8_MISC
++            - ORCA_RFCTL9_MISC
++            - ORCA_RFCTL10_MISC
++            - ORCA_RFCTL11_MISC
++            - ORCA_RFCTL12_MISC
++            - ORCA_RFCTL13_MISC
++            - ORCA_RFCTL14_MISC
++            - ORCA_RFCTL15_MISC
++            - ORCA_RFSCK0_MISC
++            - ORCA_RFSDA0_MISC
++            - ORCA_RFSEN0_MISC
++            - ORCA_RFSDA2_MISC
++            - ORCA_RFSDA1_MISC
++            - ORCA_RFSDA3_MISC
++            - ORCA_RFFE0_SCK_MISC
++            - ORCA_RFFE0_SDA_MISC
++            - ORCA_RFFE1_SCK_MISC
++            - ORCA_RFFE1_SDA_MISC
++            - ORCA_IIS0DI_MISC
++            - ORCA_IIS0DO_MISC
++            - ORCA_IIS0CLK_MISC
++            - ORCA_IIS0LRCK_MISC
++            - ORCA_SCL0_MISC
++            - ORCA_SDA0_MISC
++            - ORCA_SDA1_MISC
++            - ORCA_SCL1_MISC
++            - ORCA_SCL2_MISC
++            - ORCA_SDA2_MISC
++            - ORCA_KEYOUT0_MISC
++            - ORCA_KEYOUT1_MISC
++            - ORCA_KEYOUT2_MISC
++            - ORCA_KEYIN0_MISC
++            - ORCA_KEYIN1_MISC
++            - ORCA_KEYIN2_MISC
++            - ORCA_DTDO_MISC
++            - ORCA_DTDI_MISC
++            - ORCA_DTMS_MISC
++            - ORCA_DTCK_MISC
++            - ORCA_DRTCK_MISC
++            - ORCA_MTCK_ARM_MISC
++            - ORCA_MTMS_ARM_MISC
++            - ORCA_DTDO_1_MISC
++            - ORCA_DTDI_1_MISC
++            - ORCA_DTMS_1_MISC
++            - ORCA_DTCK_1_MISC
++            - ORCA_DRTCK_1_MISC
++            - ORCA_U1TXD_MISC
++            - ORCA_U1RXD_MISC
++            - ORCA_U2TXD_MISC
++            - ORCA_U2RXD_MISC
++            - ORCA_U5TXD_MISC
++            - ORCA_U5RXD_MISC
++            - ORCA_U0TXD_MISC
++            - ORCA_U0RXD_MISC
++            - ORCA_U0CTS_MISC
++            - ORCA_U0RTS_MISC
++            - ORCA_U4TXD_MISC
++            - ORCA_U4RXD_MISC
++            - ORCA_U3TXD_MISC
++            - ORCA_U3RXD_MISC
++            - ORCA_PTEST_MISC
++            - ORCA_EXT_RST_B_MISC
++            - ORCA_ADI_SCLK_MISC
++            - ORCA_CLK_32K_MISC
++            - ORCA_ANA_INT_MISC
++            - ORCA_ADI_D_MISC
++            - ORCA_AUD_SCLK_MISC
++            - ORCA_XTL_EN_BB_MISC
++            - ORCA_XTL_EN_CM4_MISC
++            - ORCA_DCDC_ARM0_EN_MISC
++            - ORCA_AUD_ADD0_MISC
++            - ORCA_XTL_EN_V3_MISC
++            - ORCA_AUD_ADSYNC_MISC
++            - ORCA_AUD_DAD0_MISC
++            - ORCA_XTL_EN_NR_MISC
++            - ORCA_AUD_DASYNC_MISC
++            - ORCA_AUD_DAD1_MISC
++            - ORCA_CHIP_SLEEP_MISC
++            - ORCA_CLK_AUX0_MISC
++            - ORCA_SD1_CLK_MISC
++            - ORCA_SD1_CMD_MISC
++            - ORCA_SD1_D0_MISC
++            - ORCA_SD1_D1_MISC
++            - ORCA_SD1_D2_MISC
++            - ORCA_SD1_D3_MISC
++            - ORCA_SD2_CMD_MISC
++            - ORCA_SD2_D0_MISC
++            - ORCA_SD2_D1_MISC
++            - ORCA_SD2_CLK_MISC
++            - ORCA_SD2_D2_MISC
++            - ORCA_SD2_D3_MISC
++            - ORCA_SIMCLK0_MISC
++            - ORCA_SIMDA0_MISC
++            - ORCA_SIMRST0_MISC
++            - ORCA_SIMCLK1_MISC
++            - ORCA_SIMDA1_MISC
++            - ORCA_SIMRST1_MISC
++            - ORCA_SIMCLK2_MISC
++            - ORCA_SIMDA2_MISC
++            - ORCA_SIMRST2_MISC
++
++      bias-disable: true
++      bias-pull-down: true
++      input-enable: true
++      input-disable: true
++
++    required:
++      - pins
++
++required:
++  - compatible
++  - reg
++
++additionalProperties: false
++
++examples:
++  - |
++    pinctrl@63450000 {
++        compatible = "sprd,orca-pinctrl";
++        reg = <0x63450000 0x10000>;
++
++        spi0-pins {
++            pins = "ORCA_SPI0_CLK", "ORCA_SPI0_DO";
++            function = "func1";
++            sprd,sleep-mode = <1>;
++
++            spi0-sleep {
++                pins = "ORCA_SPI0_CLK", "ORCA_SPI0_DO";
++                sleep-hardware-state;
++                output-enable;
++            };
++        };
++
++        spi0-pad-pins {
++            pins = "ORCA_SPI0_CLK_MISC", "ORCA_SPI0_DO_MISC";
++            drive-strength = <10>;
++            bias-pull-up = <20000>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/remoteproc/sprd,udx710-modem.yaml b/Documentation/devicetree/bindings/remoteproc/sprd,udx710-modem.yaml
+--- a/Documentation/devicetree/bindings/remoteproc/sprd,udx710-modem.yaml
++++ b/Documentation/devicetree/bindings/remoteproc/sprd,udx710-modem.yaml
+@@ -0,0 +1,88 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/remoteproc/sprd,udx710-modem.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc UDX710 modem subsystem
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  The modem CP, V3 PHY and NR PHY share one boot lifecycle. All original
++  raw firmware, DSP images, prepared NV and the modem command line must be
++  loaded before any core is released. There is no ELF resource table.
++  The reserved modem memory also contains SIPC and SIPA shared buffers;
++  only the named image windows are loaded by this device.
++
++properties:
++  compatible:
++    const: sprd,udx710-modem
++
++  reg:
++    minItems: 12
++    maxItems: 12
++
++  reg-names:
++    items:
++      - const: cp-iram
++      - const: v3-iram
++      - const: nr-iram
++      - const: modem
++      - const: v3phy
++      - const: nrphy
++      - const: nrdsp1
++      - const: nrdsp2
++      - const: deltanv
++      - const: cpcmdline
++      - const: fixnv
++      - const: runnv
++
++  memory-region:
++    maxItems: 1
++
++  firmware-name:
++    description: Raw files in the same order as the nine image windows.
++    minItems: 9
++    maxItems: 9
++
++  sprd,aon-apb:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: AON APB syscon containing the core reset controls.
++
++  sprd,pmu-apb:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: PMU APB syscon containing sleep, shutdown and system reset controls.
++
++  sprd,cp-iram-data:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: Original CP ARM bootstrap instructions and literal data.
++    minItems: 49
++    maxItems: 49
++
++  sprd,v3-iram-data:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: Original V3 PHY ARM bootstrap instructions and literal data.
++    minItems: 49
++    maxItems: 49
++
++  sprd,nr-iram-data:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: Original NR PHY ARM bootstrap instructions and literal data.
++    minItems: 49
++    maxItems: 49
++
++required:
++  - compatible
++  - reg
++  - reg-names
++  - memory-region
++  - firmware-name
++  - sprd,aon-apb
++  - sprd,pmu-apb
++  - sprd,cp-iram-data
++  - sprd,v3-iram-data
++  - sprd,nr-iram-data
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/remoteproc/sprd,udx710-pmsys.yaml b/Documentation/devicetree/bindings/remoteproc/sprd,udx710-pmsys.yaml
+--- a/Documentation/devicetree/bindings/remoteproc/sprd,udx710-pmsys.yaml
++++ b/Documentation/devicetree/bindings/remoteproc/sprd,udx710-pmsys.yaml
+@@ -0,0 +1,36 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/remoteproc/sprd,udx710-pmsys.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum UDX710 PM_SYS Cortex-M4 firmware loader
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  PM_SYS runs the board's original raw firmware through the firmware loader. Its
++  Cortex-M4 remains held in reset until the SIPC mailbox receiver is
++  registered.
++
++properties:
++  compatible:
++    const: sprd,udx710-pmsys
++  reg:
++    maxItems: 1
++  sprd,aon-apb:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: AON APB syscon containing the PM_SYS reset register.
++  firmware-name:
++    $ref: /schemas/types.yaml#/definitions/string
++    const: sprd/udx710-pmsys.bin
++    description: Original raw firmware prepared by userspace.
++
++required:
++  - compatible
++  - reg
++  - sprd,aon-apb
++  - firmware-name
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/reserved-memory/sprd,sysdump-uboot.yaml b/Documentation/devicetree/bindings/reserved-memory/sprd,sysdump-uboot.yaml
+--- a/Documentation/devicetree/bindings/reserved-memory/sprd,sysdump-uboot.yaml
++++ b/Documentation/devicetree/bindings/reserved-memory/sprd,sysdump-uboot.yaml
+@@ -0,0 +1,29 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/reserved-memory/sprd,sysdump-uboot.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum bootloader dump reservation
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Legacy detour-mem reservation for the bootloader dump area. The installed
++  bootloader searches for the sysdump-uboot node name and rewrites its range;
++  the user-version SY108 fixup sets its size to zero. Preserve the legacy
++  compatible and node name for that interface.
++
++allOf:
++  - $ref: reserved-memory.yaml#
++
++properties:
++  compatible:
++    const: detour-mem
++  reg:
++    maxItems: 1
++
++required: [compatible, reg]
++unevaluatedProperties: false
+diff --git a/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml b/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
+--- a/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
++++ b/Documentation/devicetree/bindings/reset/sprd,orca-usb-reset.yaml
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/reset/sprd,orca-usb-reset.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: Spreadtrum Orca USB and PAM reset controller
++maintainers:
++  - Jiayong Yang <jiayong.yang@unisoc.com>
++description: |
++  Group 0 is USB0 AP AHB bit 1. Group 1 combines USB1 and PAM IPA AHB bits 0
++  and 5 for PHY/controller startup. Reset 2 pulses only PAM bit 5 for
++  accelerator reinitialization. PAM holds a controller runtime-PM reference
++  and quiesces its DMA before using reset 2.
++properties:
++  compatible:
++    const: sprd,orca-usb-reset
++  '#reset-cells':
++    const: 1
++  sprd,ap-ahb:
++    description: AP AHB system controller containing the USB0 reset bit.
++    $ref: /schemas/types.yaml#/definitions/phandle
++  sprd,ipa-ahb:
++    description: IPA AHB system controller containing the USB1 and PAM reset bits.
++    $ref: /schemas/types.yaml#/definitions/phandle
++required: [compatible, '#reset-cells', 'sprd,ap-ahb', 'sprd,ipa-ahb']
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/serial/sprd,sc9836-uart-ex.yaml b/Documentation/devicetree/bindings/serial/sprd,sc9836-uart-ex.yaml
+--- a/Documentation/devicetree/bindings/serial/sprd,sc9836-uart-ex.yaml
++++ b/Documentation/devicetree/bindings/serial/sprd,sc9836-uart-ex.yaml
+@@ -0,0 +1,39 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/serial/sprd,sc9836-uart-ex.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum SP UART with PM system interrupt proxy
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  SP UART uses the PM system SIPC notification endpoint to deliver receive
++  notifications. Its own interrupt is described for the hardware, but the
++  Linux driver leaves interrupt ownership with the PM firmware. The driver
++  retains the existing 26 MHz parent/rate rather than reprogramming shared
++  clock domains. A serial peripheral may be attached as a child node.
++
++allOf:
++  - $ref: serial.yaml#
++
++properties:
++  compatible:
++    const: sprd,sc9836-uart-ex
++  reg:
++    maxItems: 1
++  interrupts:
++    maxItems: 1
++  clocks:
++    maxItems: 3
++  clock-names:
++    items:
++      - const: enable
++      - const: uart
++      - const: source
++
++required: [compatible, reg, clocks, clock-names]
++unevaluatedProperties: false
+diff --git a/Documentation/devicetree/bindings/soc/sprd/sprd,sipc.yaml b/Documentation/devicetree/bindings/soc/sprd/sprd,sipc.yaml
+--- a/Documentation/devicetree/bindings/soc/sprd/sprd,sipc.yaml
++++ b/Documentation/devicetree/bindings/soc/sprd/sprd,sipc.yaml
+@@ -0,0 +1,94 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/sprd/sprd,sipc.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc interprocessor message transport
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  SIPC carries short messages and shared-memory ring control between the
++  application processor and a remote processor. Mailbox channels identify
++  hardware destinations; sprd,dst identifies the SIPC protocol peer.
++
++properties:
++  compatible:
++    const: sprd,sipc
++  sprd,name:
++    $ref: /schemas/types.yaml#/definitions/string
++    description: Transport name used in driver diagnostics.
++  sprd,type:
++    $ref: /schemas/types.yaml#/definitions/string
++    enum: [mbox, pcie, ipi]
++    description: Hardware notification transport.
++  sprd,dst:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    maximum: 8
++    description: SIPC peer identifier.
++  sprd,core:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Mailbox destination, matching the smsg channel argument.
++  sprd,core_sensor:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Legacy sensor mailbox destination.
++  sprd,client:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [0, 1]
++    description: PCIe host (zero) or client (one) side.
++  sprd,ep-dev:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: PCIe endpoint device index on the host side.
++  sprd,ep-fun:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: PCIe endpoint function index on the client side.
++  sprd,rc-ctrl:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: PCIe root controller for the transport.
++  sprd,smem-type:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [0, 1]
++    description: Local (zero) or PCIe (one) shared memory.
++  sprd,smem-info:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: Local base, peer base, and size in bytes of the shared memory.
++    items:
++      - description: Local base
++      - description: Peer base
++      - description: Size in bytes
++  sprd,high-offset:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    description: High address offsets for local and peer shared memory.
++    items:
++      - description: Local offset
++      - description: Peer offset
++  sprd,pm-sys:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: PM_SYS remote processor for this transport.
++  mboxes:
++    maxItems: 1
++  mbox-names:
++    const: smsg
++  interrupts:
++    maxItems: 1
++
++required:
++  - compatible
++  - sprd,name
++  - sprd,type
++  - sprd,dst
++  - sprd,smem-info
++
++allOf:
++  - if:
++      properties:
++        sprd,type:
++          const: mbox
++    then:
++      required:
++        - mboxes
++        - mbox-names
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/soc/sprd/sprd,spipe.yaml b/Documentation/devicetree/bindings/soc/sprd/sprd,spipe.yaml
+--- a/Documentation/devicetree/bindings/soc/sprd/sprd,spipe.yaml
++++ b/Documentation/devicetree/bindings/soc/sprd/sprd,spipe.yaml
+@@ -0,0 +1,49 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/sprd/sprd,spipe.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum SIPC shared byte-ring pipe
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Legacy SIPC shared-memory endpoint instantiated for the firmware ABI.
++  These nodes describe protocol channels, not MMIO addresses. Destination
++  and channel select the existing SIPC transport; buffer geometry must agree
++  with the peer firmware.
++
++properties:
++  compatible:
++    const: sprd,spipe
++  sprd,name:
++    $ref: /schemas/types.yaml#/definitions/string
++    description: Userspace device name.
++  sprd,dst:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: SIPC destination ID.
++  sprd,channel:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: SMSG channel ID.
++  sprd,ringnr:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Number of shared byte rings.
++  sprd,size-rxbuf:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Receive ring capacity in bytes.
++  sprd,size-txbuf:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: Transmit ring capacity in bytes; zero is valid for receive-only pipes.
++
++required:
++  - compatible
++  - sprd,name
++  - sprd,dst
++  - sprd,channel
++  - sprd,ringnr
++  - sprd,size-rxbuf
++  - sprd,size-txbuf
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/soc/sprd/sprd,spool.yaml b/Documentation/devicetree/bindings/soc/sprd/sprd,spool.yaml
+--- a/Documentation/devicetree/bindings/soc/sprd/sprd,spool.yaml
++++ b/Documentation/devicetree/bindings/soc/sprd/sprd,spool.yaml
+@@ -0,0 +1,61 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/sprd/sprd,spool.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum SIPC shared block pool
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Legacy SIPC shared-memory endpoint instantiated for the firmware ABI.
++  These nodes describe protocol channels, not MMIO addresses. Destination
++  and channel select the existing SIPC transport; buffer geometry must agree
++  with the peer firmware.
++
++properties:
++  compatible:
++    const: sprd,spool
++  sprd,name:
++    $ref: /schemas/types.yaml#/definitions/string
++    description: Userspace device name.
++  sprd,dst:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: SIPC destination ID.
++  sprd,channel:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: SMSG channel ID.
++  sprd,tx-blksize:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: TX block size in bytes.
++  sprd,tx-blknum:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: TX block count; zero is valid for an unused direction.
++  sprd,rx-blksize:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: RX block size in bytes.
++  sprd,rx-blknum:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description: RX block count; zero is valid for an unused direction.
++  sprd,preconfigured:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [0, 1]
++    description: Use the peer-preconfigured receive block pool.
++  sprd,nodev:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [0, 1]
++    description: Do not create a userspace character device.
++
++required:
++  - compatible
++  - sprd,name
++  - sprd,dst
++  - sprd,channel
++  - sprd,tx-blksize
++  - sprd,tx-blknum
++  - sprd,rx-blksize
++  - sprd,rx-blknum
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/sound/sprd,sc9860-mcdt.yaml b/Documentation/devicetree/bindings/sound/sprd,sc9860-mcdt.yaml
+--- a/Documentation/devicetree/bindings/sound/sprd,sc9860-mcdt.yaml
++++ b/Documentation/devicetree/bindings/sound/sprd,sc9860-mcdt.yaml
+@@ -19,7 +19,9 @@
+ 
+ properties:
+   compatible:
+-    const: sprd,sc9860-mcdt
++    enum:
++      - sprd,sc9860-mcdt
++      - sprd,roc1-mcdt
+ 
+   reg:
+     maxItems: 1
+@@ -27,6 +29,25 @@
+   interrupts:
+     maxItems: 1
+ 
++  clocks:
++    maxItems: 1
++    description: Optional access clock, held while a channel is allocated.
++
++  sprd,ap-addr-offset:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    description:
++      Offset subtracted from the AP physical FIFO address to obtain the
++      address used by the ROC1 audio DMA controller.
++
++allOf:
++  - if:
++      properties:
++        compatible:
++          const: sprd,sc9860-mcdt
++    then:
++      properties:
++        sprd,ap-addr-offset: false
++
+ required:
+   - compatible
+   - reg
+@@ -44,4 +65,14 @@
+       reg = <0x41490000 0x170>;
+       interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+     };
++  - |
++    #include <dt-bindings/interrupt-controller/arm-gic.h>
++
++    mcdt@56490000 {
++      compatible = "sprd,roc1-mcdt";
++      reg = <0x56490000 0x170>;
++      interrupts = <GIC_SPI 118 IRQ_TYPE_LEVEL_HIGH>;
++      clocks = <&audio_access>;
++      sprd,ap-addr-offset = <0x55000000>;
++    };
+ ...
+diff --git a/Documentation/devicetree/bindings/thermal/sprd,orca-aggregate-thermal.yaml b/Documentation/devicetree/bindings/thermal/sprd,orca-aggregate-thermal.yaml
+--- a/Documentation/devicetree/bindings/thermal/sprd,orca-aggregate-thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/sprd,orca-aggregate-thermal.yaml
+@@ -0,0 +1,60 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/thermal/sprd,orca-aggregate-thermal.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum Orca cluster and SoC aggregate temperature sensors
++
++maintainers:
++  - Orson Zhai <orsonzhai@gmail.com>
++  - Baolin Wang <baolin.wang7@gmail.com>
++
++description: |
++  Legacy Orca board descriptions name the input thermal zones. If any input
++  reaches 30000 millicelsius the output is the maximum input; otherwise the
++  output is their arithmetic mean truncated towards zero. Cluster aggregates
++  may consume only sprd,orca-thermal sensors and SoC aggregates may consume
++  only sprd,cluster0-thermal providers. This enforces an acyclic dependency.
++
++  Sensor IDs are specified by the consuming thermal-zone's thermal-sensors
++  argument, not guessed from a unit address. The existing board uses ID15
++  for cluster0 and ID17 for SoC. Legacy PID fields may remain for reference;
++  this temperature provider does not implement a power/energy model or
++  implicitly select the power_allocator governor.
++
++properties:
++  compatible:
++    enum:
++      - sprd,cluster0-thermal
++      - sprd,soc-thermal
++  "#thermal-sensor-cells":
++    const: 1
++  sensor-names:
++    # The shared string-array type already enforces unique entries.
++    $ref: /schemas/types.yaml#/definitions/string-array
++    minItems: 1
++    maxItems: 16
++    description: Names of enabled child nodes below /thermal-zones.
++  k-po:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    deprecated: true
++  k-pu:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    deprecated: true
++  k-i:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    deprecated: true
++  k-d:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    deprecated: true
++  cutoff:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    deprecated: true
++
++required:
++  - compatible
++  - "#thermal-sensor-cells"
++  - sensor-names
++additionalProperties: false
++...
+diff --git a/Documentation/devicetree/bindings/usb/snps,dwc3.yaml b/Documentation/devicetree/bindings/usb/snps,dwc3.yaml
+--- a/Documentation/devicetree/bindings/usb/snps,dwc3.yaml
++++ b/Documentation/devicetree/bindings/usb/snps,dwc3.yaml
+@@ -57,6 +57,12 @@
+         - enum: [bus_early, ref, suspend]
+         - true
+ 
++  sprd,pamu3-offload:
++    type: boolean
++    description: |
++      Orca PAM U3 shares this peripheral controller's event buffers and endpoint
++      resources. The PAM supplier references this controller by phandle.
++
+   dma-coherent: true
+ 
+   iommus:
+diff --git a/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml b/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
+--- a/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
++++ b/Documentation/devicetree/bindings/usb/sprd,orca-dwc3.yaml
+@@ -0,0 +1,42 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/usb/sprd,orca-dwc3.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: Spreadtrum Orca DesignWare USB3 fixed-role glue
++maintainers:
++  - Jiayong Yang <jiayong.yang@unisoc.com>
++description: |
++  The parent initializes the PHY and performs the shared reset before creating
++  its DWC3 child. The child selects a fixed host or peripheral role.
++properties:
++  compatible:
++    const: sprd,orca-dwc3
++  reg:
++    maxItems: 1
++  '#address-cells':
++    const: 2
++  '#size-cells':
++    const: 2
++  ranges: true
++  clocks:
++    minItems: 3
++    maxItems: 3
++  clock-names:
++    items:
++      - const: core_clk
++      - const: ref_clk
++      - const: susp_clk
++  phys:
++    maxItems: 1
++  phy-names:
++    const: usb
++patternProperties:
++  '^usb@[0-9a-f]+$':
++    $ref: snps,dwc3.yaml#
++    properties:
++      dr_mode:
++        enum: [host, peripheral]
++    required: [dr_mode]
++required: [compatible, clocks, clock-names, phys, phy-names, ranges]
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/usb/sprd,orca-pamu3.yaml b/Documentation/devicetree/bindings/usb/sprd,orca-pamu3.yaml
+--- a/Documentation/devicetree/bindings/usb/sprd,orca-pamu3.yaml
++++ b/Documentation/devicetree/bindings/usb/sprd,orca-pamu3.yaml
+@@ -0,0 +1,50 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/usb/sprd,orca-pamu3.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Unisoc ORCA PAM USB3 accelerator
++
++maintainers:
++  - jason-liu-4980 <38558962+jason-liu-4980@users.noreply.github.com>
++
++description: |
++  PAM connects the DWC3 endpoint DMA rings to SIPA. The supplier links
++  describe devices needed to prepare the rings; remote CP resource grants
++  and DMA completion remain runtime protocol events.
++
++properties:
++  compatible:
++    const: sprd,orca-pamu3
++  reg:
++    maxItems: 1
++  reg-names:
++    const: pamu3_glb_regs
++  clocks:
++    maxItems: 1
++  clock-names:
++    const: pamu3_clk
++  resets:
++    maxItems: 1
++  reset-names:
++    const: pamu3
++  sprd,dwc3:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: DWC3 controller whose endpoints are used by PAM.
++  sprd,sipa:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: SIPA packet accelerator supplying the shared FIFO interface.
++
++required:
++  - compatible
++  - reg
++  - reg-names
++  - clocks
++  - clock-names
++  - resets
++  - reset-names
++  - sprd,dwc3
++  - sprd,sipa
++
++additionalProperties: false
+diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -1067,6 +1067,8 @@
+     description: Medion AG
+   "^megachips,.*":
+     description: MegaChips
++  "^meig,.*":
++    description: MeiG Smart
+   "^mele,.*":
+     description: Shenzhen MeLE Digital Technology Ltd.
+   "^melexis,.*":
+diff --git a/Documentation/devicetree/bindings/watchdog/sprd,sc2730-wdt.yaml b/Documentation/devicetree/bindings/watchdog/sprd,sc2730-wdt.yaml
+--- a/Documentation/devicetree/bindings/watchdog/sprd,sc2730-wdt.yaml
++++ b/Documentation/devicetree/bindings/watchdog/sprd,sc2730-wdt.yaml
+@@ -0,0 +1,36 @@
++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/watchdog/sprd,sc2730-wdt.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Spreadtrum SC2730 PMIC watchdog
++
++maintainers:
++  - Jason Liu <jason-liu-4980@users.noreply.github.com>
++
++description: |
++  The SC2730 watchdog is a 32-bit counter clocked at 32768 Hz. It is a
++  child of the PMIC and uses the parent ADI regmap. The reset-only driver
++  preserves an inherited running watchdog and does not support stopping it.
++
++allOf:
++  - $ref: watchdog.yaml#
++
++properties:
++  compatible:
++    const: sprd,sc2730-wdt
++
++  reg:
++    maxItems: 1
++
++  timeout-sec:
++    minimum: 1
++    maximum: 131071
++    default: 60
++
++required:
++  - compatible
++  - reg
++
++unevaluatedProperties: false

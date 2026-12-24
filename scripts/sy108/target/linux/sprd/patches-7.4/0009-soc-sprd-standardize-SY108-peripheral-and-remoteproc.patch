@@ -1,0 +1,5006 @@
+diff --git a/drivers/devfreq/sprd-orca-ddr.c b/drivers/devfreq/sprd-orca-ddr.c
+--- a/drivers/devfreq/sprd-orca-ddr.c
++++ b/drivers/devfreq/sprd-orca-ddr.c
+@@ -0,0 +1,303 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Orca DDR frequency votes through the retained PM_SYS firmware.
++ * The wire protocol is from sprd/sprd_dfs_auto_drv.c in the public BSP.
++ * Firmware owns DDR transitions and arbitrates AP/CP demand; an AP vote is
++ * not a command to change the EMC mux or program an invented voltage table.
++ */
++#include <linux/devfreq.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_opp.h>
++#include <linux/sipc.h>
++#include <linux/sort.h>
++
++#define ORCA_DFS_VOTE 0x0000
++#define ORCA_DFS_ENABLE 0x0300
++#define ORCA_DFS_AUTO_ENABLE 0x0310
++#define ORCA_DFS_GET_FREQ 0x0500
++#define ORCA_DFS_GET_AP 0x0502
++#define ORCA_DFS_GET_TABLE 0x0505
++#define ORCA_DFS_GET_STATUS 0x050a
++#define ORCA_DFS_GET_AUTO 0x050b
++#define ORCA_DFS_QUERY_OK 0x0500
++#define ORCA_DFS_ENABLE_OK 0x0300
++#define ORCA_DFS_VOTE_OK 0x0000
++#define ORCA_DFS_VOTE_UNCHANGED 0x0003
++#define ORCA_DFS_MAX_FREQS 32
++#define ORCA_MHZ 1000000UL
++
++struct orca_ddr {
++	struct device *dev;
++	struct mutex lock;
++	struct devfreq_dev_profile profile;
++	struct devfreq *devfreq;
++	bool connected;
++	unsigned int added_opps;
++};
++
++/* Serialize the whole request/reply exchange, including sysfs readers. */
++static int orca_dfs_request(struct orca_ddr *d, u16 command, u32 value,
++			    u32 *result)
++{
++	struct smsg message;
++	bool switch_command = command == ORCA_DFS_ENABLE ||
++			      command == ORCA_DFS_AUTO_ENABLE;
++	u16 success = switch_command	       ? ORCA_DFS_ENABLE_OK :
++		      command == ORCA_DFS_VOTE ? ORCA_DFS_VOTE_OK :
++						 ORCA_DFS_QUERY_OK;
++	int ret;
++
++	lockdep_assert_held(&d->lock);
++	smsg_set(&message, SMSG_CH_PM_CTRL, SMSG_TYPE_DFS, command, value);
++	ret = smsg_send(SIPC_ID_PM_SYS, &message, msecs_to_jiffies(100));
++	if (ret)
++		return ret;
++	ret = smsg_recv(SIPC_ID_PM_SYS, &message,
++			msecs_to_jiffies(switch_command ? 2000 : 500));
++	if (ret)
++		return ret;
++	if (message.channel != SMSG_CH_PM_CTRL ||
++	    message.type != SMSG_TYPE_DFS_RSP)
++		return -EPROTO;
++	if (message.flag != success &&
++	    !(command == ORCA_DFS_VOTE &&
++	      message.flag == ORCA_DFS_VOTE_UNCHANGED)) {
++		dev_err(d->dev,
++			"DDR command %#x rejected: status %#x, value %u\n",
++			command, message.flag, message.value);
++		return message.flag == 2 ? -EBUSY : -EIO;
++	}
++	*result = message.value;
++	return 0;
++}
++
++static int orca_ddr_read_hz(struct orca_ddr *d, u16 command, unsigned long *hz)
++{
++	u32 mhz;
++	int ret = orca_dfs_request(d, command, 0, &mhz);
++
++	if (!ret) {
++		if (mhz > ULONG_MAX / ORCA_MHZ)
++			return -ERANGE;
++		*hz = (unsigned long)mhz * ORCA_MHZ;
++	}
++	return ret;
++}
++
++static int orca_ddr_get_freq(struct device *dev, unsigned long *hz)
++{
++	struct orca_ddr *d = dev_get_drvdata(dev);
++	int ret;
++
++	mutex_lock(&d->lock);
++	ret = orca_ddr_read_hz(d, ORCA_DFS_GET_FREQ, hz);
++	mutex_unlock(&d->lock);
++	return ret;
++}
++
++static int orca_ddr_target(struct device *dev, unsigned long *hz, u32 flags)
++{
++	struct orca_ddr *d = dev_get_drvdata(dev);
++	unsigned long *table = d->profile.freq_table;
++	unsigned int i, chosen = 0;
++	u32 status;
++	int ret;
++
++	/* devfreq table is sorted ascending. Match the standard LUB convention. */
++	if (flags & DEVFREQ_FLAG_LEAST_UPPER_BOUND) {
++		for (i = 0; i < d->profile.max_state && table[i] <= *hz; i++)
++			chosen = i;
++	} else {
++		chosen = d->profile.max_state - 1;
++		for (i = 0; i < d->profile.max_state; i++)
++			if (table[i] >= *hz) {
++				chosen = i;
++				break;
++			}
++	}
++	mutex_lock(&d->lock);
++	ret = orca_dfs_request(d, ORCA_DFS_GET_STATUS, 0, &status);
++	if (!ret && !status)
++		ret = orca_dfs_request(d, ORCA_DFS_ENABLE, 0, &status);
++	if (!ret) {
++		ret = orca_dfs_request(d, ORCA_DFS_VOTE,
++				       table[chosen] / ORCA_MHZ, &status);
++	}
++	if (!ret)
++		ret = orca_ddr_read_hz(d, ORCA_DFS_GET_FREQ, hz);
++	mutex_unlock(&d->lock);
++	return ret;
++}
++
++static int orca_freq_compare(const void *a, const void *b)
++{
++	unsigned long x = *(const unsigned long *)a;
++	unsigned long y = *(const unsigned long *)b;
++
++	return (x > y) - (x < y);
++}
++
++static void orca_ddr_remove_opps(void *data)
++{
++	struct orca_ddr *d = data;
++
++	while (d->added_opps)
++		dev_pm_opp_remove(d->dev,
++				  d->profile.freq_table[--d->added_opps]);
++}
++
++static int orca_ddr_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct orca_ddr *d;
++	unsigned long *table;
++	u32 count, mhz, enabled, automatic, ap_vote;
++	int ret;
++	unsigned int i;
++
++	ret = of_property_read_u32(dev->of_node, "freq-num", &count);
++	if (ret || !count || count > ORCA_DFS_MAX_FREQS)
++		return dev_err_probe(
++			dev, -EINVAL,
++			"DDR freq-num must describe the firmware table\n");
++	d = devm_kzalloc(dev, sizeof(*d), GFP_KERNEL);
++	if (!d)
++		return -ENOMEM;
++	table = devm_kcalloc(dev, count, sizeof(*table), GFP_KERNEL);
++	if (!table)
++		return -ENOMEM;
++	d->dev = dev;
++	mutex_init(&d->lock);
++	platform_set_drvdata(pdev, d);
++	ret = smsg_ch_open(SIPC_ID_PM_SYS, SMSG_CH_PM_CTRL,
++			   msecs_to_jiffies(500));
++	if (ret == -ENODEV)
++		ret = -EPROBE_DEFER;
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "PM_SYS DDR channel open failed\n");
++	d->connected = true;
++	mutex_lock(&d->lock);
++	for (i = 0; i < count; i++) {
++		ret = orca_dfs_request(d, ORCA_DFS_GET_TABLE, i, &mhz);
++		if (ret)
++			goto unlock;
++		if (!mhz || mhz > ULONG_MAX / ORCA_MHZ) {
++			ret = -ERANGE;
++			goto unlock;
++		}
++		table[i] = (unsigned long)mhz * ORCA_MHZ;
++	}
++	sort(table, count, sizeof(*table), orca_freq_compare, NULL);
++	for (i = 1; i < count; i++)
++		if (table[i] == table[i - 1]) {
++			ret = -EINVAL;
++			goto unlock;
++		}
++	/* Product default: firmware controls DDR; no AP frequency request. */
++	ret = orca_dfs_request(d, ORCA_DFS_ENABLE, 0, &enabled);
++	if (ret)
++		goto unlock;
++	ret = orca_dfs_request(d, ORCA_DFS_AUTO_ENABLE, 0, &automatic);
++	if (ret)
++		goto unlock;
++	ret = orca_dfs_request(d, ORCA_DFS_VOTE, 0, &ap_vote);
++	if (ret)
++		goto unlock;
++	ret = orca_dfs_request(d, ORCA_DFS_GET_STATUS, 0, &enabled);
++	if (ret)
++		goto unlock;
++	ret = orca_dfs_request(d, ORCA_DFS_GET_AUTO, 0, &automatic);
++	if (ret)
++		goto unlock;
++	ret = orca_dfs_request(d, ORCA_DFS_GET_AP, 0, &ap_vote);
++	if (ret)
++		goto unlock;
++	if (enabled != 1 || automatic != 1 || ap_vote) {
++		ret = -EIO;
++		goto unlock;
++	}
++	ret = orca_ddr_read_hz(d, ORCA_DFS_GET_FREQ, &d->profile.initial_freq);
++	if (!ret && !d->profile.initial_freq)
++		ret = -ERANGE;
++unlock:
++	mutex_unlock(&d->lock);
++	if (ret)
++		goto close;
++	d->profile.target = orca_ddr_target;
++	d->profile.get_cur_freq = orca_ddr_get_freq;
++	d->profile.freq_table = table;
++	d->profile.max_state = count;
++	ret = devm_add_action_or_reset(dev, orca_ddr_remove_opps, d);
++	if (ret)
++		goto close;
++	for (i = 0; i < count; i++) {
++		/* Frequency-only OPP: voltage transitions stay inside PM firmware. */
++		ret = dev_pm_opp_add(dev, table[i], 0);
++		if (ret)
++			goto close;
++		d->added_opps++;
++	}
++	/*
++	 * Keep normal devfreq monitoring and governor semantics. The product
++	 * does not request frequencies; root can still use standard debug controls.
++	 */
++	dev_info(
++		dev,
++		"PM_SYS DDR: %u frequencies, current %lu Hz, DFS %u, auto %u, AP request %u MHz\n",
++		count, d->profile.initial_freq, enabled, automatic, ap_vote);
++	for (i = 0; i < count; i++)
++		dev_info(dev, "DDR firmware frequency %u: %lu Hz\n", i,
++			 table[i]);
++	d->devfreq = devfreq_add_device(dev, &d->profile, DEVFREQ_GOV_USERSPACE,
++					NULL);
++	if (IS_ERR(d->devfreq)) {
++		ret = PTR_ERR(d->devfreq);
++		goto close;
++	}
++	return 0;
++close:
++	/* Release the existing channel after a failed probe. */
++	smsg_ch_close(SIPC_ID_PM_SYS, SMSG_CH_PM_CTRL, msecs_to_jiffies(100));
++	d->connected = false;
++	return dev_err_probe(dev, ret, "PM_SYS DDR discovery failed\n");
++}
++
++static void orca_ddr_remove(struct platform_device *pdev)
++{
++	struct orca_ddr *d = platform_get_drvdata(pdev);
++	u32 status;
++	int ret;
++
++	devfreq_remove_device(d->devfreq);
++	mutex_lock(&d->lock);
++	ret = orca_dfs_request(d, ORCA_DFS_VOTE, 0, &status);
++	if (ret)
++		dev_warn(d->dev, "Could not release AP DDR vote: %d\n", ret);
++	if (d->connected)
++		smsg_ch_close(SIPC_ID_PM_SYS, SMSG_CH_PM_CTRL,
++			      msecs_to_jiffies(100));
++	mutex_unlock(&d->lock);
++	/* Preserve firmware auto mode and other processors' votes. */
++}
++
++static const struct of_device_id orca_ddr_of_match[] = {
++	{ .compatible = "sprd,orca-ddr-dfs" },
++	{ .compatible = "sprd,dfs" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, orca_ddr_of_match);
++static struct platform_driver orca_ddr_driver = {
++	.probe = orca_ddr_probe,
++	.remove = orca_ddr_remove,
++	.driver = {
++		.name = "sprd-orca-ddr",
++		.of_match_table = orca_ddr_of_match,
++	},
++};
++module_platform_driver(orca_ddr_driver);
++MODULE_DESCRIPTION("Orca PM_SYS firmware DDR devfreq");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
+--- a/drivers/iio/adc/sy108-mcu.c
++++ b/drivers/iio/adc/sy108-mcu.c
+@@ -0,0 +1,548 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* SY108 board MCU over its fixed 115200/8N1 UART.
++ * ADC3..5 expose raw counts.
++ * USB requests are acknowledged by the driver and announced as device events.
++ * Power requests are acknowledged by the blocking reboot notifier, before
++ * device shutdown closes the UART.
++ */
++#include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/iio/iio.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/property.h>
++#include <linux/reboot.h>
++#include <linux/serdev.h>
++#include <linux/spinlock.h>
++#include <linux/unaligned.h>
++#include <linux/workqueue.h>
++
++#define SY108_FRAME_MAX 71
++#define SY108_EVENT_MAX 16
++#define SY108_TIMEOUT msecs_to_jiffies(2000)
++
++struct sy108_event {
++	u64 sequence;
++	u8 minor;
++};
++
++struct sy108_mcu {
++	struct serdev_device *serdev;
++	struct mutex command_lock;
++	spinlock_t rx_lock;
++	struct completion response;
++	struct work_struct event_work;
++	struct notifier_block reboot;
++	u8 stream[SY108_FRAME_MAX];
++	unsigned int used;
++	struct sy108_event events[SY108_EVENT_MAX];
++	struct sy108_event last_event, poweroff;
++	u64 next_event;
++	unsigned int event_head, event_count;
++	bool waiting, stopping, orphan_reply;
++	u8 expected, expected_len, expected_channel;
++	u8 reply[64];
++	int response_error, link_error;
++	u64 rx_bytes, valid_frames, bad_frames, requests, timeouts;
++	u64 poweroff_events, usb_reset_events;
++	u64 ack_attempts, ack_failures, last_ack_seq;
++	int last_ack_error;
++};
++
++static size_t sy108_encode(u8 minor, const u8 *payload, unsigned int len,
++			   u8 *frame)
++{
++	unsigned int i;
++	u8 sum = 0;
++
++	frame[0] = 0xaa;
++	frame[1] = 0x60;
++	put_unaligned_le16(len + 7, frame + 2);
++	frame[4] = minor;
++	frame[5] = len;
++	if (len)
++		memcpy(frame + 6, payload, len);
++	for (i = 0; i < len + 6; i++)
++		sum += frame[i];
++	frame[len + 6] = sum;
++	return len + 7;
++}
++
++static void sy108_handle_frame(struct sy108_mcu *mcu, const u8 *frame)
++{
++	u8 minor = frame[4], len = frame[5];
++
++	lockdep_assert_held(&mcu->rx_lock);
++	mcu->valid_frames++;
++	if ((minor == 0x04 && !len) || (minor == 0x0a && len == 1)) {
++		if (mcu->event_count == SY108_EVENT_MAX) {
++			mcu->link_error = -EOVERFLOW;
++		} else {
++			struct sy108_event *event =
++				&mcu->events[(mcu->event_head +
++					      mcu->event_count++) %
++					     SY108_EVENT_MAX];
++
++			*event = (struct sy108_event){
++				.sequence = ++mcu->next_event,
++				.minor = minor,
++			};
++			if (minor == 0x04)
++				mcu->poweroff_events++;
++			else
++				mcu->usb_reset_events++;
++			schedule_work(&mcu->event_work);
++		}
++		/* The worker owns USB ACKs; power ACK waits for orderly poweroff. */
++		return;
++	}
++	/* SY108_MCU_V07 echoes the ADC channel in payload[0]; match it to
++	 * the pending request before accepting the sample.
++	 */
++	if (minor == 0x10 && len == 4 && frame[6] != mcu->expected_channel)
++		return;
++	if (mcu->orphan_reply && minor == mcu->expected &&
++	    len == mcu->expected_len) {
++		/* Exactly one timed-out request remains outstanding; no subsequent
++		 * request was admitted. Drain its late reply without publishing it.
++		 */
++		mcu->orphan_reply = false;
++		if (mcu->link_error == -ETIMEDOUT)
++			mcu->link_error = 0;
++		return;
++	}
++	if (mcu->waiting && minor == mcu->expected &&
++	    len == mcu->expected_len) {
++		memcpy(mcu->reply, frame + 6, len);
++		mcu->response_error = 0;
++		mcu->waiting = false;
++		complete(&mcu->response);
++	}
++}
++
++static size_t sy108_receive(struct serdev_device *serdev, const u8 *data,
++			    size_t count)
++{
++	struct sy108_mcu *mcu = serdev_device_get_drvdata(serdev);
++	unsigned long flags;
++	size_t n;
++
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	if (mcu->stopping)
++		goto out;
++	mcu->rx_bytes += count;
++	for (n = 0; n < count; n++) {
++		mcu->stream[mcu->used++] = data[n];
++		for (;;) {
++			unsigned int total, i;
++			u8 sum = 0;
++
++			if (!mcu->used)
++				break;
++			if (mcu->stream[0] != 0xaa ||
++			    (mcu->used > 1 && mcu->stream[1] != 0x60))
++				goto discard;
++			if (mcu->used < 4)
++				break;
++			total = get_unaligned_le16(mcu->stream + 2);
++			if (total < 7 || total > SY108_FRAME_MAX ||
++			    (mcu->used >= 6 && total != mcu->stream[5] + 7))
++				goto invalid;
++			if (mcu->used < total)
++				break;
++			for (i = 0; i + 1 < total; i++)
++				sum += mcu->stream[i];
++			if (sum != mcu->stream[total - 1])
++				goto invalid;
++			sy108_handle_frame(mcu, mcu->stream);
++			mcu->used -= total;
++			memmove(mcu->stream, mcu->stream + total, mcu->used);
++			continue;
++invalid:
++			mcu->bad_frames++;
++discard:
++			mcu->used--;
++			memmove(mcu->stream, mcu->stream + 1, mcu->used);
++		}
++	}
++out:
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	return count;
++}
++
++static const struct serdev_device_ops sy108_serdev_ops = {
++	.receive_buf = sy108_receive,
++	.write_wakeup = serdev_device_write_wakeup,
++};
++
++static int sy108_request(struct sy108_mcu *mcu, u8 minor, const u8 *payload,
++			 unsigned int len, u8 expected, unsigned int reply_len,
++			 u8 *reply)
++{
++	u8 frame[11];
++	unsigned long flags;
++	size_t size;
++	ssize_t written;
++	int ret;
++
++	if (len > 4 || reply_len > sizeof(mcu->reply))
++		return -EINVAL;
++	mutex_lock(&mcu->command_lock);
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	ret = mcu->stopping ? -ESHUTDOWN : mcu->link_error;
++	if (!ret && (mcu->event_count || mcu->poweroff.sequence))
++		ret = -EAGAIN;
++	if (ret) {
++		spin_unlock_irqrestore(&mcu->rx_lock, flags);
++		goto unlock;
++	}
++	reinit_completion(&mcu->response);
++	mcu->expected = expected;
++	mcu->expected_len = reply_len;
++	mcu->expected_channel = minor == 0x01 && len ? payload[0] : 0;
++	mcu->response_error = -EINPROGRESS;
++	mcu->waiting = true;
++	mcu->requests++;
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++
++	size = sy108_encode(minor, payload, len, frame);
++	written = serdev_device_write(mcu->serdev, frame, size, SY108_TIMEOUT);
++	if (written != (ssize_t)size) {
++		ret = written < 0 ? written : -EIO;
++		goto failed;
++	}
++	if (!wait_for_completion_timeout(&mcu->response, SY108_TIMEOUT)) {
++		ret = -ETIMEDOUT;
++		goto failed;
++	}
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	ret = mcu->response_error;
++	if (!ret)
++		memcpy(reply, mcu->reply, reply_len);
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	goto unlock;
++failed:
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	if (!mcu->waiting && !mcu->response_error && ret == -ETIMEDOUT) {
++		/* Completion won the race with the timeout boundary. */
++		memcpy(reply, mcu->reply, reply_len);
++		ret = 0;
++	} else {
++		mcu->waiting = false;
++		/* AA60 has no transaction ID. Block new requests until this
++		 * fully transmitted request's late reply has been drained.
++		 */
++		mcu->link_error = ret;
++		mcu->orphan_reply = ret == -ETIMEDOUT &&
++				    written == (ssize_t)size;
++		if (ret == -ETIMEDOUT)
++			mcu->timeouts++;
++	}
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++unlock:
++	mutex_unlock(&mcu->command_lock);
++	return ret;
++}
++
++static void sy108_ack(struct sy108_mcu *mcu, const struct sy108_event *event)
++{
++	unsigned long flags;
++	u8 zero = 0, frame[8];
++	size_t size;
++	ssize_t written;
++	int ret;
++
++	/* serdev serializes complete frames, including against ADC requests. */
++	size = sy108_encode(event->minor == 4 ? 0x40 : 0xa0, &zero,
++			    event->minor == 4 ? 0 : 1, frame);
++	written = serdev_device_write(mcu->serdev, frame, size, SY108_TIMEOUT);
++	ret = written == (ssize_t)size ? 0 : written < 0 ? written : -EIO;
++	if (!ret)
++		serdev_device_wait_until_sent(mcu->serdev, SY108_TIMEOUT);
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	mcu->ack_attempts++;
++	if (ret)
++		mcu->ack_failures++;
++	mcu->last_ack_seq = event->sequence;
++	mcu->last_ack_error = ret;
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	if (ret)
++		dev_warn(&mcu->serdev->dev, "MCU ACK seq=%llu failed: %d\n",
++			 event->sequence, ret);
++}
++
++static void sy108_events(struct work_struct *work)
++{
++	struct sy108_mcu *mcu = container_of(work, struct sy108_mcu, event_work);
++	unsigned long flags;
++
++	for (;;) {
++		struct sy108_event event;
++		char sequence[48];
++		char *env[3];
++
++		spin_lock_irqsave(&mcu->rx_lock, flags);
++		if (mcu->stopping || !mcu->event_count) {
++			spin_unlock_irqrestore(&mcu->rx_lock, flags);
++			return;
++		}
++		event = mcu->events[mcu->event_head];
++		mcu->event_head = (mcu->event_head + 1) % SY108_EVENT_MAX;
++		mcu->event_count--;
++		mcu->last_event = event;
++		if (event.minor == 4 && !mcu->poweroff.sequence)
++			mcu->poweroff = event;
++		spin_unlock_irqrestore(&mcu->rx_lock, flags);
++
++		if (event.minor == 0x0a)
++			sy108_ack(mcu, &event);
++		snprintf(sequence, sizeof(sequence), "MCU_SEQ=%llu", event.sequence);
++		env[0] = event.minor == 4 ? "MCU_EVENT=poweroff" : "MCU_EVENT=usb-reset";
++		env[1] = sequence;
++		env[2] = NULL;
++		kobject_uevent_env(&mcu->serdev->dev.kobj, KOBJ_CHANGE, env);
++	}
++}
++
++static int sy108_poweroff_notify(struct notifier_block *nb,
++				 unsigned long action, void *unused)
++{
++	struct sy108_mcu *mcu = container_of(nb, struct sy108_mcu, reboot);
++	struct sy108_event event;
++	unsigned long flags;
++
++	if (action != SYS_POWER_OFF)
++		return NOTIFY_DONE;
++	/* Drain received requests while the UART is still available. This
++	 * blocking notifier runs before device_shutdown(), unlike sys-off prepare.
++	 */
++	flush_work(&mcu->event_work);
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	event = mcu->poweroff;
++	mcu->poweroff.sequence = 0;
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	if (event.sequence)
++		sy108_ack(mcu, &event);
++	/* The stock protocol attempts an ACK once; an I/O error does not veto
++	 * the already requested system poweroff.
++	 */
++	return NOTIFY_DONE;
++}
++
++static ssize_t event_show(struct device *dev, struct device_attribute *attr,
++			  char *buf)
++{
++	struct sy108_mcu *mcu = dev_get_drvdata(dev);
++	struct sy108_event event;
++	unsigned long flags;
++
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	/* Retain an early power request until the boot-policy adapter is ready. */
++	event = mcu->poweroff.sequence ? mcu->poweroff : mcu->last_event;
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	if (!event.sequence)
++		return sysfs_emit(buf, "none\n");
++	return sysfs_emit(buf, "seq=%llu kind=%s\n", event.sequence,
++			  event.minor == 4 ? "poweroff" : "usb-reset");
++}
++static DEVICE_ATTR_RO(event);
++
++static int sy108_read_raw(struct iio_dev *indio,
++			  const struct iio_chan_spec *chan, int *val, int *val2,
++			  long mask)
++{
++	struct sy108_mcu *mcu = iio_priv(indio);
++	u8 payload[4] = { chan->channel, 0, 0, 0 };
++	u8 reply[4];
++	int ret;
++
++	if (mask != IIO_CHAN_INFO_RAW)
++		return -EINVAL;
++	ret = sy108_request(mcu, 0x01, payload, sizeof(payload), 0x10,
++			    sizeof(reply), reply);
++	if (ret)
++		return ret;
++	*val = get_unaligned_le16(reply + 2);
++	return IIO_VAL_INT;
++}
++
++static int sy108_fwnode_xlate(struct iio_dev *indio,
++			      const struct fwnode_reference_args *args)
++{
++	unsigned int i;
++
++	if (args->nargs != 1)
++		return -EINVAL;
++	for (i = 0; i < indio->num_channels; i++)
++		if (indio->channels[i].channel == args->args[0])
++			return i;
++	return -EINVAL;
++}
++static const struct iio_info sy108_iio_info = {
++	.read_raw = sy108_read_raw,
++	.fwnode_xlate = sy108_fwnode_xlate,
++};
++#define SY108_ADC(n)           \
++	{ .type = IIO_VOLTAGE, \
++	  .indexed = 1,        \
++	  .channel = n,        \
++	  .info_mask_separate = BIT(IIO_CHAN_INFO_RAW) }
++static const struct iio_chan_spec sy108_channels[] = {
++	SY108_ADC(3),
++	SY108_ADC(4),
++	SY108_ADC(5),
++};
++
++static ssize_t firmware_version_show(struct device *dev,
++				     struct device_attribute *attr, char *buf)
++{
++	struct sy108_mcu *mcu = dev_get_drvdata(dev);
++	char version[65];
++	unsigned int i;
++	int ret;
++
++	ret = sy108_request(mcu, 0x06, NULL, 0, 0x60, 64, (u8 *)version);
++	if (ret)
++		return ret;
++	version[64] = '\0';
++	for (i = 0; version[i]; i++)
++		if (version[i] < 32 || version[i] > 126)
++			version[i] = '.';
++	return sysfs_emit(buf, "%s\n", version);
++}
++static DEVICE_ATTR_RO(firmware_version);
++static ssize_t status_show(struct device *dev, struct device_attribute *attr,
++			   char *buf)
++{
++	struct sy108_mcu *mcu = dev_get_drvdata(dev);
++	unsigned long flags;
++	ssize_t count;
++
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	count = sysfs_emit(
++		buf,
++		"rx_bytes=%llu valid_frames=%llu bad_frames=%llu requests=%llu timeouts=%llu usb_reset=%llu poweroff=%llu link_error=%d ack_attempts=%llu ack_failures=%llu last_ack_seq=%llu last_ack_error=%d\n",
++		mcu->rx_bytes, mcu->valid_frames, mcu->bad_frames,
++		mcu->requests, mcu->timeouts, mcu->usb_reset_events,
++		mcu->poweroff_events, mcu->link_error, mcu->ack_attempts,
++		mcu->ack_failures, mcu->last_ack_seq, mcu->last_ack_error);
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	return count;
++}
++static DEVICE_ATTR_RO(status);
++static struct attribute *sy108_attrs[] = {
++	&dev_attr_firmware_version.attr,
++	&dev_attr_status.attr,
++	&dev_attr_event.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(sy108);
++
++static void sy108_stop(void *data)
++{
++	struct sy108_mcu *mcu = data;
++	unsigned long flags;
++
++	spin_lock_irqsave(&mcu->rx_lock, flags);
++	mcu->stopping = true;
++	if (mcu->waiting) {
++		mcu->response_error = -ESHUTDOWN;
++		mcu->waiting = false;
++		complete(&mcu->response);
++	}
++	spin_unlock_irqrestore(&mcu->rx_lock, flags);
++	cancel_work_sync(&mcu->event_work);
++}
++
++static int sy108_probe(struct serdev_device *serdev)
++{
++	struct device *dev = &serdev->dev;
++	struct gpio_desc *reset, *wake;
++	struct iio_dev *indio;
++	struct sy108_mcu *mcu;
++	int ret;
++
++	indio = devm_iio_device_alloc(dev, sizeof(*mcu));
++	if (!indio)
++		return -ENOMEM;
++	mcu = iio_priv(indio);
++	mcu->serdev = serdev;
++	mutex_init(&mcu->command_lock);
++	spin_lock_init(&mcu->rx_lock);
++	init_completion(&mcu->response);
++	INIT_WORK(&mcu->event_work, sy108_events);
++	serdev_device_set_drvdata(serdev, mcu);
++	serdev_device_set_client_ops(serdev, &sy108_serdev_ops);
++
++	reset = devm_gpiod_get(dev, "rst-mcu", GPIOD_ASIS);
++	if (IS_ERR(reset))
++		return dev_err_probe(dev, PTR_ERR(reset),
++				     "MCU reset GPIO unavailable\n");
++	wake = devm_gpiod_get(dev, "wkup-mcu", GPIOD_ASIS);
++	if (IS_ERR(wake))
++		return dev_err_probe(dev, PTR_ERR(wake),
++				     "MCU wake GPIO unavailable\n");
++	/* Use the original board driver's raw reset=0 and wake=1 levels.
++	 */
++	ret = gpiod_direction_output_raw(reset, 0);
++	if (ret)
++		return ret;
++	ret = gpiod_direction_output_raw(wake, 1);
++	if (ret)
++		return ret;
++	ret = devm_serdev_device_open(dev, serdev);
++	if (ret)
++		return ret;
++	ret = devm_add_action_or_reset(dev, sy108_stop, mcu);
++	if (ret)
++		return ret;
++	if (serdev_device_set_baudrate(serdev, 115200) != 115200)
++		return -EINVAL;
++	serdev_device_set_flow_control(serdev, false);
++	ret = serdev_device_set_parity(serdev, SERDEV_PARITY_NONE);
++	if (ret)
++		return ret;
++	/* Publish the event queue before userspace issues read requests. An
++	 * early power/USB event must remain observable even without policy yet.
++	 */
++
++	indio->name = "sy108-mcu";
++	indio->info = &sy108_iio_info;
++	indio->modes = INDIO_DIRECT_MODE;
++	indio->channels = sy108_channels;
++	indio->num_channels = ARRAY_SIZE(sy108_channels);
++	ret = devm_iio_device_register(dev, indio);
++	if (ret)
++		return ret;
++	mcu->reboot.notifier_call = sy108_poweroff_notify;
++	ret = devm_register_reboot_notifier(dev, &mcu->reboot);
++	if (ret)
++		return ret;
++	dev_info(dev, "MCU ADC3..5 and driver-owned USB/power ACKs registered\n");
++	return 0;
++}
++
++static void sy108_shutdown(struct serdev_device *serdev)
++{
++	sy108_stop(serdev_device_get_drvdata(serdev));
++}
++static const struct of_device_id sy108_of_match[] = {
++	{ .compatible = "meig,sy108-mcu" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, sy108_of_match);
++static struct serdev_device_driver sy108_driver = {
++	.probe = sy108_probe,
++	.shutdown = sy108_shutdown,
++	.driver = {
++		.name = "sy108-mcu",
++		.of_match_table = sy108_of_match,
++		.dev_groups = sy108_groups,
++		.suppress_bind_attrs = true,
++	},
++};
++module_serdev_device_driver(sy108_driver);
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("SY108 board MCU serdev protocol, raw ADC and notifications");
+diff --git a/drivers/mfd/sprd-sc27xx-spi.c b/drivers/mfd/sprd-sc27xx-spi.c
+--- a/drivers/mfd/sprd-sc27xx-spi.c
++++ b/drivers/mfd/sprd-sc27xx-spi.c
+@@ -62,8 +62,12 @@
+ 	MFD_CELL_OF("sc2730-eic", NULL, NULL, 0, 0, "sprd,sc2730-eic"),
+ 	MFD_CELL_OF("sc2730-fgu", NULL, NULL, 0, 0, "sprd,sc2730-fgu"),
+ 	MFD_CELL_NAME("sc2730-regulator"),
++	MFD_CELL_OF("sc2730-poweroff", NULL, NULL, 0, 0,
++		    "sprd,sc2730-poweroff"),
+ 	MFD_CELL_OF("sc2730-rtc", NULL, NULL, 0, 0, "sprd,sc2730-rtc"),
+-	MFD_CELL_OF("sc2730-vibrator", NULL, NULL, 0, 0, "sprd,sc2730-vibrator"),
++	MFD_CELL_OF("sc2730-wdt", NULL, NULL, 0, 0, "sprd,sc2730-wdt"),
++	MFD_CELL_OF("sc2730-vibrator", NULL, NULL, 0, 0,
++		    "sprd,sc2730-vibrator"),
+ };
+ 
+ static const struct mfd_cell sc2731_devices[] = {
+@@ -246,6 +250,13 @@
+ 		return ret;
+ 	}
+ 
++	/* ADI/SPI transactions are owned by the controller. The PMIC and its
++	 * register-only MFD children are not DMA masters; initialize the mask
++	 * inherited by those platform devices before their DMA configuration.
++	 */
++	spi->dev.coherent_dma_mask = 0;
++	spi->dev.dma_mask = &spi->dev.coherent_dma_mask;
++
+ 	ret = devm_mfd_add_devices(&spi->dev, PLATFORM_DEVID_AUTO,
+ 				   cells, num_cells, NULL, 0,
+ 				   regmap_irq_get_domain(ddata->irq_data));
+@@ -320,6 +331,6 @@
+ }
+ module_exit(sprd_pmic_exit);
+ 
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Spreadtrum SC27xx PMICs driver");
+ MODULE_AUTHOR("Baolin Wang <baolin.wang@spreadtrum.com>");
+diff --git a/drivers/nvmem/sprd-efuse.c b/drivers/nvmem/sprd-efuse.c
+--- a/drivers/nvmem/sprd-efuse.c
++++ b/drivers/nvmem/sprd-efuse.c
+@@ -59,6 +59,7 @@
+ 	u32 blk_nums;
+ 	u32 blk_offset;
+ 	bool blk_double;
++	bool read_only;
+ };
+ 
+ struct sprd_efuse {
+@@ -76,6 +77,14 @@
+ 	.blk_double = false,
+ };
+ 
++/* The Orca public aperture excludes secure blocks and is never programmable. */
++static const struct sprd_efuse_variant_data orca_data = {
++	.blk_nums = 45,
++	.blk_offset = 2,
++	.blk_double = true,
++	.read_only = true,
++};
++
+ /*
+  * On Spreadtrum platform, we have multi-subsystems will access the unique
+  * efuse controller, so we need one hardware spinlock to synchronize between
+@@ -280,9 +289,13 @@
+ 	 * errors occurred.
+ 	 */
+ 	status = readl(efuse->base + SPRD_EFUSE_ERR_FLAG);
++	/* The Orca read protocol clears status after every transaction. */
++	if (efuse->data->read_only)
++		writel(SPRD_EFUSE_ERR_CLR_MASK,
++		       efuse->base + SPRD_EFUSE_ERR_CLR);
+ 	if (status) {
+-		dev_err(efuse->dev,
+-			"read error status %d of block %d\n", status, blk);
++		dev_err_ratelimited(efuse->dev,
++				    "eFuse controller read error\n");
+ 
+ 		writel(SPRD_EFUSE_ERR_CLR_MASK,
+ 		       efuse->base + SPRD_EFUSE_ERR_CLR);
+@@ -299,9 +312,15 @@
+ 	u32 index = offset / SPRD_EFUSE_BLOCK_WIDTH + efuse->data->blk_offset;
+ 	u32 blk_offset = (offset % SPRD_EFUSE_BLOCK_WIDTH) * BITS_PER_BYTE;
+ 	u8 *buf = val;
++	u32 size = efuse->data->blk_nums * SPRD_EFUSE_BLOCK_WIDTH;
+ 	u32 data;
+ 	int ret;
+ 
++	if (offset > size || bytes > size - offset)
++		return -EINVAL;
++	if (!bytes)
++		return 0;
++
+ 	ret = sprd_efuse_lock(efuse);
+ 	if (ret)
+ 		return ret;
+@@ -332,6 +351,71 @@
+ 	return ret;
+ }
+ 
++/* The board's original READ_UID handler reads physical blocks 0 and 1 in
++ * double mode, then clears bit 31 in each word. These two UID blocks precede
++ * the existing Orca calibration aperture; keep its offsets unchanged.
++ */
++static int sprd_efuse_read_uid(struct sprd_efuse *efuse, u8 uid[8])
++{
++	u32 words[2];
++	int ret, i;
++
++	ret = sprd_efuse_lock(efuse);
++	if (ret)
++		return ret;
++	ret = clk_prepare_enable(efuse->clk);
++	if (ret)
++		goto unlock;
++
++	writel(SPRD_EFUSE_ERR_CLR_MASK, efuse->base + SPRD_EFUSE_ERR_CLR);
++	for (i = 0; i < 2; i++) {
++		ret = sprd_efuse_raw_read(efuse, i, &words[i], true);
++		if (ret)
++			goto clock_off;
++		words[i] &= 0x7fffffff;
++	}
++	for (i = 0; i < 8; i++)
++		uid[i] = words[i / 4] >> ((i % 4) * 8);
++
++clock_off:
++	clk_disable_unprepare(efuse->clk);
++unlock:
++	sprd_efuse_unlock(efuse);
++	return ret;
++}
++
++/* Keep calibration offsets at hardware block 2 and append the preceding
++ * two UID blocks to the read-only logical view. No calibration cell moves.
++ */
++static int sprd_orca_read(void *context, u32 offset, void *val, size_t bytes)
++{
++	struct sprd_efuse *efuse = context;
++	u32 public_size = efuse->data->blk_nums * SPRD_EFUSE_BLOCK_WIDTH;
++	u8 uid[8], *out = val;
++	size_t count;
++	int ret;
++
++	if (offset > public_size + sizeof(uid) ||
++	    bytes > public_size + sizeof(uid) - offset)
++		return -EINVAL;
++	if (offset < public_size && bytes) {
++		count = min_t(size_t, bytes, public_size - offset);
++		ret = sprd_efuse_read(efuse, offset, out, count);
++		if (ret)
++			return ret;
++		offset += count;
++		out += count;
++		bytes -= count;
++	}
++	if (!bytes)
++		return 0;
++	ret = sprd_efuse_read_uid(efuse, uid);
++	if (ret)
++		return ret;
++	memcpy(out, uid + offset - public_size, bytes);
++	return 0;
++}
++
+ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
+ {
+ 	struct sprd_efuse *efuse = context;
+@@ -339,6 +423,9 @@
+ 	bool lock;
+ 	int ret;
+ 
++	if (efuse->data->read_only)
++		return -EROFS;
++
+ 	ret = sprd_efuse_lock(efuse);
+ 	if (ret)
+ 		return ret;
+@@ -376,6 +463,7 @@
+ 	struct nvmem_config econfig = { };
+ 	struct sprd_efuse *efuse;
+ 	const struct sprd_efuse_variant_data *pdata;
++	struct resource *res;
+ 	int ret;
+ 
+ 	pdata = of_device_get_match_data(&pdev->dev);
+@@ -388,7 +476,13 @@
+ 	if (!efuse)
+ 		return -ENOMEM;
+ 
+-	efuse->base = devm_platform_ioremap_resource(pdev, 0);
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res || resource_size(res) < SPRD_EFUSE_MEM(pdata->blk_offset +
++							pdata->blk_nums - 1) +
++						 sizeof(u32))
++		return dev_err_probe(&pdev->dev, -EINVAL,
++				     "eFuse register window too small\n");
++	efuse->base = devm_ioremap_resource(&pdev->dev, res);
+ 	if (IS_ERR(efuse->base))
+ 		return PTR_ERR(efuse->base);
+ 
+@@ -416,12 +510,18 @@
+ 
+ 	econfig.stride = 1;
+ 	econfig.word_size = 1;
+-	econfig.read_only = false;
+-	econfig.name = "sprd-efuse";
++	econfig.read_only = pdata->read_only;
++	econfig.root_only = pdata->read_only;
++	econfig.type = NVMEM_TYPE_OTP;
++	econfig.owner = THIS_MODULE;
++	econfig.name = pdata->read_only ? "orca-public-efuse" : "sprd-efuse";
+ 	econfig.size = efuse->data->blk_nums * SPRD_EFUSE_BLOCK_WIDTH;
+-	econfig.add_legacy_fixed_of_cells = true;
+-	econfig.reg_read = sprd_efuse_read;
+-	econfig.reg_write = sprd_efuse_write;
++	econfig.add_legacy_fixed_of_cells = pdata != &orca_data;
++	econfig.reg_read = pdata == &orca_data ? sprd_orca_read : sprd_efuse_read;
++	if (pdata == &orca_data)
++		econfig.size += 8;
++	if (!pdata->read_only)
++		econfig.reg_write = sprd_efuse_write;
+ 	econfig.priv = efuse;
+ 	econfig.dev = &pdev->dev;
+ 	nvmem = devm_nvmem_register(&pdev->dev, &econfig);
+@@ -429,13 +529,15 @@
+ 		dev_err(&pdev->dev, "failed to register nvmem\n");
+ 		return PTR_ERR(nvmem);
+ 	}
++	platform_set_drvdata(pdev, efuse);
+ 
+ 	return 0;
+ }
+ 
+ static const struct of_device_id sprd_efuse_of_match[] = {
+ 	{ .compatible = "sprd,ums312-efuse", .data = &ums312_data },
+-	{ }
++	{ .compatible = "sprd,orca-efuse", .data = &orca_data },
++	{}
+ };
+ MODULE_DEVICE_TABLE(of, sprd_efuse_of_match);
+ 
+@@ -451,4 +553,4 @@
+ 
+ MODULE_AUTHOR("Freeman Liu <freeman.liu@spreadtrum.com>");
+ MODULE_DESCRIPTION("Spreadtrum AP efuse driver");
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/remoteproc/Kconfig b/drivers/remoteproc/Kconfig
+--- a/drivers/remoteproc/Kconfig
++++ b/drivers/remoteproc/Kconfig
+@@ -14,6 +14,16 @@
+ 
+ if REMOTEPROC
+ 
++config SPRD_UDX710_PMSYS
++	tristate "UDX710 PM_SYS CM4 remote processor"
++	depends on OF && (ARCH_SPRD || COMPILE_TEST)
++	select MFD_SYSCON
++	help
++	  Load the original raw CM4 firmware through the firmware loader.
++	  SIPC starts the processor after registering its receive endpoint.
++	  The board prepares the original firmware in RAM before loading
++	  this module. Hot stop and automatic recovery are not supported.
++
+ config REMOTEPROC_CDEV
+ 	bool "Remoteproc character device interface"
+ 	help
+@@ -389,6 +399,16 @@
+ 
+ 	  It's safe to say N if not interested in using RPU r5f cores.
+ 
++config UDX710_MODEM_REMOTEPROC
++	bool "UDX710 modem subsystem remoteproc"
++	depends on ARCH_SPRD || COMPILE_TEST
++	depends on OF && HAS_IOMEM
++	select MFD_SYSCON
++	help
++	  Load original raw modem/PHY/DSP firmware and prepared NV through
++	  the firmware loader, then release all modem cores in hardware order.
++	  Live stop and automatic recovery are not supported.
++
+ endif # REMOTEPROC
+ 
+ endmenu
+diff --git a/drivers/remoteproc/Makefile b/drivers/remoteproc/Makefile
+--- a/drivers/remoteproc/Makefile
++++ b/drivers/remoteproc/Makefile
+@@ -41,3 +41,5 @@
+ obj-$(CONFIG_TI_K3_M4_REMOTEPROC)	+= ti_k3_m4_remoteproc.o ti_k3_common.o
+ obj-$(CONFIG_TI_K3_R5_REMOTEPROC)	+= ti_k3_r5_remoteproc.o ti_k3_common.o
+ obj-$(CONFIG_XLNX_R5_REMOTEPROC)	+= xlnx_r5_remoteproc.o
++obj-$(CONFIG_SPRD_UDX710_PMSYS)	+= udx710-pmsys.o
++obj-$(CONFIG_UDX710_MODEM_REMOTEPROC) += udx710-modem.o
+diff --git a/drivers/remoteproc/udx710-modem.c b/drivers/remoteproc/udx710-modem.c
+--- a/drivers/remoteproc/udx710-modem.c
++++ b/drivers/remoteproc/udx710-modem.c
+@@ -0,0 +1,324 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* UDX710 modem subsystem: load every raw image before releasing any core. */
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/remoteproc.h>
++#include <linux/unaligned.h>
++
++#define MODEM_CORES 3
++#define MODEM_IMAGES 9
++#define IRAM_WORDS 49
++
++struct modem_core {
++	u32 shutdown, sleep, reset, reset_mask, sys_mask, extra;
++	bool reset_rmw;
++};
++
++static const struct modem_core modem_cores[MODEM_CORES] = {
++	{ 0x58, BIT(3), 0x214, 0x3000, BIT(1), 0, false },
++	{ 0x54, BIT(2), 0x220, 0x7, BIT(0), 0x48, true },
++	{ 0x18, BIT(0), 0x218, 0x7e00, BIT(17), 0, false },
++};
++
++static const char * const iram_names[] = { "cp-iram", "v3-iram", "nr-iram" };
++static const char * const iram_properties[] = {
++	"sprd,cp-iram-data", "sprd,v3-iram-data", "sprd,nr-iram-data",
++};
++static const char * const image_names[MODEM_IMAGES] = {
++	"modem", "v3phy", "nrphy", "nrdsp1", "nrdsp2",
++	"deltanv", "cpcmdline", "fixnv", "runnv",
++};
++
++struct udx710_modem {
++	struct regmap *aon, *pmu;
++	void __iomem *iram[MODEM_CORES];
++	u32 iram_data[MODEM_CORES][IRAM_WORDS];
++	struct resource image[MODEM_IMAGES];
++	const char *firmware[MODEM_IMAGES];
++};
++
++static int modem_core_reset(struct udx710_modem *m, unsigned int i, bool hold)
++{
++	const struct modem_core *c = &modem_cores[i];
++
++	if (c->reset_rmw)
++		return regmap_update_bits(m->aon, c->reset, c->reset_mask,
++					  hold ? c->reset_mask : 0);
++	return regmap_write(m->aon, c->reset + (hold ? 0x1000 : 0x2000),
++			    c->reset_mask);
++}
++
++static int modem_hold(struct rproc *rproc)
++{
++	struct udx710_modem *m = rproc->priv;
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < MODEM_CORES; i++) {
++		const struct modem_core *c = &modem_cores[i];
++
++		ret = modem_core_reset(m, i, true);
++		if (ret)
++			return ret;
++		msleep(50);
++		ret = regmap_write(m->pmu, 0x10b0, c->sys_mask);
++		if (ret)
++			return ret;
++		msleep(50);
++		ret = regmap_write(m->pmu, 0x1544, c->sleep);
++		if (ret)
++			return ret;
++		msleep(50);
++		if (c->extra) {
++			ret = regmap_write(m->pmu, c->extra + 0x1000, BIT(25));
++			if (ret)
++				return ret;
++		}
++		ret = regmap_write(m->pmu, c->shutdown + 0x1000, BIT(25));
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static int modem_check_image(struct udx710_modem *m, unsigned int i,
++			     const struct firmware *fw)
++{
++	u32 entry;
++
++	if (!fw->size || fw->size > resource_size(&m->image[i]))
++		return -EFBIG;
++	/* FIXNV and RUNNV are complete raw payloads, including unused bytes. */
++	if (i >= 7 && fw->size != resource_size(&m->image[i]))
++		return -ENOEXEC;
++	if (i >= MODEM_CORES)
++		return 0;
++	/* Original MECP header and ARM reset vectors, after SCI extraction. */
++	if (fw->size < 0x60c || memcmp(fw->data, "MECPV1.0", 8) ||
++	    get_unaligned_le32(fw->data + 8) != 0x600 ||
++	    get_unaligned_le32(fw->data + 0x600) != 0xe59ff000 ||
++	    get_unaligned_le32(fw->data + 0x604) != 0xe59ff000)
++		return -ENOEXEC;
++	entry = get_unaligned_le32(fw->data + 0x608);
++	if (entry < m->image[i].start ||
++	    entry - m->image[i].start >= fw->size || (entry & 3))
++		return -ENOEXEC;
++	return 0;
++}
++
++static int modem_sanity(struct rproc *rproc, const struct firmware *fw)
++{
++	return modem_check_image(rproc->priv, 0, fw);
++}
++
++static int modem_load(struct rproc *rproc, const struct firmware *primary)
++{
++	struct udx710_modem *m = rproc->priv;
++	size_t lengths[MODEM_IMAGES] = {};
++	unsigned int i, j;
++	int ret;
++
++	for (i = 0; i < MODEM_IMAGES; i++) {
++		const struct firmware *fw = primary;
++		void __iomem *dst;
++
++		/* remoteproc already checked primary through .sanity_check. */
++		if (i) {
++			ret = request_firmware(&fw, m->firmware[i], rproc->dev.parent);
++			if (ret)
++				return ret;
++			ret = modem_check_image(m, i, fw);
++			if (ret)
++				goto release;
++		}
++		/* NRPHY's capacity overlaps its DSP windows. Actual extents may not. */
++		for (j = 0; j < i; j++)
++			if (m->image[i].start < m->image[j].start + lengths[j] &&
++			    m->image[j].start < m->image[i].start + fw->size) {
++				ret = -EINVAL;
++				goto release;
++			}
++		lengths[i] = fw->size;
++		dst = ioremap_np(m->image[i].start, fw->size);
++		if (!dst) {
++			ret = -ENOMEM;
++			goto release;
++		}
++		memcpy_toio(dst, fw->data, fw->size);
++		wmb();
++		iounmap(dst);
++		ret = 0;
++release:
++		if (i)
++			release_firmware(fw);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static int modem_start_core(struct udx710_modem *m, unsigned int i)
++{
++	const struct modem_core *c = &modem_cores[i];
++	unsigned int value, j;
++	int ret;
++
++	/* Preserve byte accesses used by the original IRAM loader. */
++	for (j = 0; j < IRAM_WORDS * sizeof(u32); j++)
++		writeb((m->iram_data[i][j / 4] >> (8 * (j % 4))) & 0xff,
++		       m->iram[i] + j);
++	wmb();
++	ret = regmap_write(m->pmu, c->shutdown + 0x2000, BIT(25));
++	if (ret)
++		return ret;
++	if (c->extra) {
++		ret = regmap_write(m->pmu, c->extra + 0x2000, BIT(25));
++		if (ret)
++			return ret;
++	}
++	ret = regmap_write(m->pmu, 0x2544, c->sleep);
++	if (ret)
++		return ret;
++	msleep(50);
++	ret = modem_core_reset(m, i, false);
++	if (ret)
++		return ret;
++	ret = regmap_read_poll_timeout(m->aon, c->reset, value,
++				       !(value & c->reset_mask), 10, 1000000);
++	if (ret)
++		return ret;
++	msleep(50);
++	ret = regmap_write(m->pmu, 0x20b0, c->sys_mask);
++	if (ret)
++		return ret;
++	return regmap_read_poll_timeout(m->pmu, 0xb0, value,
++					!(value & c->sys_mask), 10, 1000000);
++}
++
++static int modem_start(struct rproc *rproc)
++{
++	struct udx710_modem *m = rproc->priv;
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < MODEM_CORES; i++) {
++		ret = modem_start_core(m, i);
++		if (ret) {
++			/* A partial release is not a running modem subsystem. */
++			int hold_ret = modem_hold(rproc);
++
++			if (hold_ret)
++				dev_err(&rproc->dev, "reset after start failure: %d\n",
++					hold_ret);
++			return ret;
++		}
++	}
++	return 0;
++}
++
++static int modem_stop(struct rproc *rproc)
++{
++	/* SIPC/SIPA do not yet have a complete live shutdown contract. */
++	return -EOPNOTSUPP;
++}
++
++static const struct rproc_ops modem_ops = {
++	.sanity_check = modem_sanity,
++	.load = modem_load,
++	.start = modem_start,
++	.stop = modem_stop,
++};
++
++static int udx710_modem_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np;
++	struct reserved_mem *reserved;
++	struct udx710_modem *m;
++	struct rproc *rproc;
++	const char *primary;
++	unsigned int i;
++	int ret;
++
++	ret = of_property_read_string_index(dev->of_node, "firmware-name", 0, &primary);
++	if (ret)
++		return ret;
++	rproc = devm_rproc_alloc(dev, "udx710-modem", &modem_ops, primary, sizeof(*m));
++	if (!rproc)
++		return -ENOMEM;
++	m = rproc->priv;
++	m->aon = syscon_regmap_lookup_by_phandle(dev->of_node, "sprd,aon-apb");
++	if (IS_ERR(m->aon))
++		return PTR_ERR(m->aon);
++	m->pmu = syscon_regmap_lookup_by_phandle(dev->of_node, "sprd,pmu-apb");
++	if (IS_ERR(m->pmu))
++		return PTR_ERR(m->pmu);
++	np = of_parse_phandle(dev->of_node, "memory-region", 0);
++	if (!np)
++		return -EINVAL;
++	reserved = of_reserved_mem_lookup(np);
++	of_node_put(np);
++	if (!reserved)
++		return -EINVAL;
++	for (i = 0; i < MODEM_CORES; i++) {
++		struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
++								   iram_names[i]);
++
++		if (!res || resource_size(res) < IRAM_WORDS * sizeof(u32) ||
++		    of_property_count_u32_elems(dev->of_node, iram_properties[i]) != IRAM_WORDS)
++			return -EINVAL;
++		m->iram[i] = devm_platform_ioremap_resource_byname(pdev, iram_names[i]);
++		if (IS_ERR(m->iram[i]))
++			return PTR_ERR(m->iram[i]);
++		ret = of_property_read_u32_array(dev->of_node, iram_properties[i],
++						m->iram_data[i], IRAM_WORDS);
++		if (ret)
++			return ret;
++	}
++	for (i = 0; i < MODEM_IMAGES; i++) {
++		struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
++								   image_names[i]);
++
++		if (!res || res->start < reserved->base ||
++		    res->end >= reserved->base + reserved->size)
++			return -EINVAL;
++		m->image[i] = *res;
++		ret = of_property_read_string_index(dev->of_node, "firmware-name", i,
++						    &m->firmware[i]);
++		if (ret)
++			return ret;
++	}
++	ret = modem_hold(rproc);
++	if (ret)
++		return ret;
++	rproc->auto_boot = false;
++	rproc->recovery_disabled = true;
++	platform_set_drvdata(pdev, rproc);
++	return devm_rproc_add(dev, rproc);
++}
++
++static const struct of_device_id udx710_modem_match[] = {
++	{ .compatible = "sprd,udx710-modem" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, udx710_modem_match);
++
++static struct platform_driver udx710_modem_driver = {
++	.probe = udx710_modem_probe,
++	.driver = {
++		.name = "udx710-modem",
++		.of_match_table = udx710_modem_match,
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(udx710_modem_driver);
++MODULE_DESCRIPTION("UDX710 modem subsystem remote processor");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/remoteproc/udx710-pmsys.c b/drivers/remoteproc/udx710-pmsys.c
+--- a/drivers/remoteproc/udx710-pmsys.c
++++ b/drivers/remoteproc/udx710-pmsys.c
+@@ -0,0 +1,165 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* UDX710 PM_SYS CM4: original raw firmware, no resource table. */
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/io.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/remoteproc.h>
++#include <linux/sched.h>
++#include <linux/unaligned.h>
++
++#define PMSYS_SRAM_BASE 0xb000
++#define PMSYS_SRAM_SIZE 0xdc00
++#define PMSYS_IMAGE_SIZE 0xd000
++#define PMSYS_RESET 0x210
++#define PMSYS_CORE_RESET BIT(0)
++#define PMSYS_SYS_RESET BIT(4)
++
++struct sprd_pmsys {
++	struct regmap *aon;
++	void __iomem *sram;
++};
++
++static int pmsys_sanity_check(struct rproc *rproc, const struct firmware *fw)
++{
++	u32 stack, entry;
++
++	if (fw->size != PMSYS_IMAGE_SIZE)
++		return -ENOEXEC;
++	stack = get_unaligned_le32(fw->data);
++	entry = get_unaligned_le32(fw->data + 4);
++	/* Original CM4 vector table: aligned stack inside its SRAM and a
++	 * Thumb reset entry inside the image.
++	 */
++	if (!stack || stack > PMSYS_SRAM_SIZE ||
++	    stack & 3 || !(entry & 1) || (entry & ~1U) >= PMSYS_IMAGE_SIZE)
++		return -ENOEXEC;
++	return 0;
++}
++
++static int pmsys_hold_reset(struct sprd_pmsys *pm)
++{
++	unsigned int reset;
++	int ret;
++
++	/* Stop the old firmware before SIPC initializes shared rings. */
++	ret = regmap_update_bits(pm->aon, PMSYS_RESET, PMSYS_CORE_RESET,
++				 PMSYS_CORE_RESET);
++	if (ret)
++		return ret;
++	udelay(2);
++	ret = regmap_update_bits(pm->aon, PMSYS_RESET, PMSYS_SYS_RESET, 0);
++	if (ret)
++		return ret;
++	ret = regmap_read(pm->aon, PMSYS_RESET, &reset);
++	if (ret)
++		return ret;
++	return (reset & (PMSYS_CORE_RESET | PMSYS_SYS_RESET)) ==
++		PMSYS_CORE_RESET ? 0 : -EIO;
++}
++
++static int pmsys_load(struct rproc *rproc, const struct firmware *fw)
++{
++	struct sprd_pmsys *pm = rproc->priv;
++	u32 i;
++
++	/* AON SRAM requires individual 32-bit accesses, not wide memcpy_toio. */
++	for (i = 0; i < PMSYS_IMAGE_SIZE; i += sizeof(u32)) {
++		writel_relaxed(get_unaligned_le32(fw->data + i), pm->sram + i);
++		if (!(i & 0xfff))
++			cond_resched();
++	}
++	wmb();
++	return 0;
++}
++
++static int pmsys_start(struct rproc *rproc)
++{
++	struct sprd_pmsys *pm = rproc->priv;
++	unsigned int reset;
++	int ret;
++
++	ret = regmap_update_bits(pm->aon, PMSYS_RESET, PMSYS_CORE_RESET, 0);
++	if (ret)
++		return ret;
++	ret = regmap_read(pm->aon, PMSYS_RESET, &reset);
++	if (ret)
++		return ret;
++	if (reset & (PMSYS_CORE_RESET | PMSYS_SYS_RESET))
++		return -EIO;
++	dev_info(&rproc->dev, "CM4 released after SIPC receiver registration\n");
++	return 0;
++}
++
++static int pmsys_stop(struct rproc *rproc)
++{
++	/* UART and DDR depend on the running firmware for the entire boot. */
++	return -EOPNOTSUPP;
++}
++
++static const struct rproc_ops pmsys_ops = {
++	.sanity_check = pmsys_sanity_check,
++	.load = pmsys_load,
++	.start = pmsys_start,
++	.stop = pmsys_stop,
++};
++
++static int sprd_pmsys_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct sprd_pmsys *pm;
++	struct resource *res;
++	struct rproc *rproc;
++	const char *firmware;
++	int ret;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res || res->start != PMSYS_SRAM_BASE ||
++	    resource_size(res) != PMSYS_SRAM_SIZE)
++		return -EINVAL;
++	ret = of_property_read_string(dev->of_node, "firmware-name", &firmware);
++	if (ret)
++		return ret;
++	rproc = devm_rproc_alloc(dev, "udx710-pmsys", &pmsys_ops, firmware,
++				sizeof(*pm));
++	if (!rproc)
++		return -ENOMEM;
++	pm = rproc->priv;
++	pm->aon = syscon_regmap_lookup_by_phandle(dev->of_node, "sprd,aon-apb");
++	if (IS_ERR(pm->aon))
++		return PTR_ERR(pm->aon);
++	pm->sram = devm_ioremap_resource(dev, res);
++	if (IS_ERR(pm->sram))
++		return PTR_ERR(pm->sram);
++	ret = pmsys_hold_reset(pm);
++	if (ret)
++		return ret;
++	/* Only SIPC may start PM_SYS, after publishing its receive endpoint. */
++	rproc->auto_boot = false;
++	rproc->recovery_disabled = true;
++	rproc->sysfs_read_only = true;
++	platform_set_drvdata(pdev, rproc);
++	return devm_rproc_add(dev, rproc);
++}
++
++static const struct of_device_id sprd_pmsys_of_match[] = {
++	{ .compatible = "sprd,udx710-pmsys" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, sprd_pmsys_of_match);
++
++static struct platform_driver sprd_pmsys_driver = {
++	.probe = sprd_pmsys_probe,
++	.driver = {
++		.name = "udx710-pmsys",
++		.of_match_table = sprd_pmsys_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(sprd_pmsys_driver);
++MODULE_DESCRIPTION("UDX710 PM_SYS CM4 remote processor");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/rtc/rtc-sc27xx.c b/drivers/rtc/rtc-sc27xx.c
+--- a/drivers/rtc/rtc-sc27xx.c
++++ b/drivers/rtc/rtc-sc27xx.c
+@@ -12,101 +12,99 @@
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ #include <linux/rtc.h>
+-
+-#define SPRD_RTC_SEC_CNT_VALUE		0x0
+-#define SPRD_RTC_MIN_CNT_VALUE		0x4
+-#define SPRD_RTC_HOUR_CNT_VALUE		0x8
+-#define SPRD_RTC_DAY_CNT_VALUE		0xc
+-#define SPRD_RTC_SEC_CNT_UPD		0x10
+-#define SPRD_RTC_MIN_CNT_UPD		0x14
+-#define SPRD_RTC_HOUR_CNT_UPD		0x18
+-#define SPRD_RTC_DAY_CNT_UPD		0x1c
+-#define SPRD_RTC_SEC_ALM_UPD		0x20
+-#define SPRD_RTC_MIN_ALM_UPD		0x24
+-#define SPRD_RTC_HOUR_ALM_UPD		0x28
+-#define SPRD_RTC_DAY_ALM_UPD		0x2c
+-#define SPRD_RTC_INT_EN			0x30
+-#define SPRD_RTC_INT_RAW_STS		0x34
+-#define SPRD_RTC_INT_CLR		0x38
+-#define SPRD_RTC_INT_MASK_STS		0x3C
+-#define SPRD_RTC_SEC_ALM_VALUE		0x40
+-#define SPRD_RTC_MIN_ALM_VALUE		0x44
+-#define SPRD_RTC_HOUR_ALM_VALUE		0x48
+-#define SPRD_RTC_DAY_ALM_VALUE		0x4c
+-#define SPRD_RTC_SPG_VALUE		0x50
+-#define SPRD_RTC_SPG_UPD		0x54
+-#define SPRD_RTC_PWR_CTRL		0x58
+-#define SPRD_RTC_PWR_STS		0x5c
+-#define SPRD_RTC_SEC_AUXALM_UPD		0x60
+-#define SPRD_RTC_MIN_AUXALM_UPD		0x64
+-#define SPRD_RTC_HOUR_AUXALM_UPD	0x68
+-#define SPRD_RTC_DAY_AUXALM_UPD		0x6c
++#include <linux/udx710-trial.h>
++#define SPRD_RTC_SEC_CNT_VALUE 0x0
++#define SPRD_RTC_MIN_CNT_VALUE 0x4
++#define SPRD_RTC_HOUR_CNT_VALUE 0x8
++#define SPRD_RTC_DAY_CNT_VALUE 0xc
++#define SPRD_RTC_SEC_CNT_UPD 0x10
++#define SPRD_RTC_MIN_CNT_UPD 0x14
++#define SPRD_RTC_HOUR_CNT_UPD 0x18
++#define SPRD_RTC_DAY_CNT_UPD 0x1c
++#define SPRD_RTC_SEC_ALM_UPD 0x20
++#define SPRD_RTC_MIN_ALM_UPD 0x24
++#define SPRD_RTC_HOUR_ALM_UPD 0x28
++#define SPRD_RTC_DAY_ALM_UPD 0x2c
++#define SPRD_RTC_INT_EN 0x30
++#define SPRD_RTC_INT_RAW_STS 0x34
++#define SPRD_RTC_INT_CLR 0x38
++#define SPRD_RTC_INT_MASK_STS 0x3C
++#define SPRD_RTC_SEC_ALM_VALUE 0x40
++#define SPRD_RTC_MIN_ALM_VALUE 0x44
++#define SPRD_RTC_HOUR_ALM_VALUE 0x48
++#define SPRD_RTC_DAY_ALM_VALUE 0x4c
++#define SPRD_RTC_SPG_VALUE 0x50
++#define SPRD_RTC_SPG_UPD 0x54
++#define SPRD_RTC_PWR_CTRL 0x58
++#define SPRD_RTC_PWR_STS 0x5c
++#define SPRD_RTC_SEC_AUXALM_UPD 0x60
++#define SPRD_RTC_MIN_AUXALM_UPD 0x64
++#define SPRD_RTC_HOUR_AUXALM_UPD 0x68
++#define SPRD_RTC_DAY_AUXALM_UPD 0x6c
+ 
+ /* BIT & MASK definition for SPRD_RTC_INT_* registers */
+-#define SPRD_RTC_SEC_EN			BIT(0)
+-#define SPRD_RTC_MIN_EN			BIT(1)
+-#define SPRD_RTC_HOUR_EN		BIT(2)
+-#define SPRD_RTC_DAY_EN			BIT(3)
+-#define SPRD_RTC_ALARM_EN		BIT(4)
+-#define SPRD_RTC_HRS_FORMAT_EN		BIT(5)
+-#define SPRD_RTC_AUXALM_EN		BIT(6)
+-#define SPRD_RTC_SPG_UPD_EN		BIT(7)
+-#define SPRD_RTC_SEC_UPD_EN		BIT(8)
+-#define SPRD_RTC_MIN_UPD_EN		BIT(9)
+-#define SPRD_RTC_HOUR_UPD_EN		BIT(10)
+-#define SPRD_RTC_DAY_UPD_EN		BIT(11)
+-#define SPRD_RTC_ALMSEC_UPD_EN		BIT(12)
+-#define SPRD_RTC_ALMMIN_UPD_EN		BIT(13)
+-#define SPRD_RTC_ALMHOUR_UPD_EN		BIT(14)
+-#define SPRD_RTC_ALMDAY_UPD_EN		BIT(15)
+-#define SPRD_RTC_INT_MASK		GENMASK(15, 0)
+-
+-#define SPRD_RTC_TIME_INT_MASK				\
+-	(SPRD_RTC_SEC_UPD_EN | SPRD_RTC_MIN_UPD_EN |	\
+-	 SPRD_RTC_HOUR_UPD_EN | SPRD_RTC_DAY_UPD_EN)
++#define SPRD_RTC_SEC_EN BIT(0)
++#define SPRD_RTC_MIN_EN BIT(1)
++#define SPRD_RTC_HOUR_EN BIT(2)
++#define SPRD_RTC_DAY_EN BIT(3)
++#define SPRD_RTC_ALARM_EN BIT(4)
++#define SPRD_RTC_HRS_FORMAT_EN BIT(5)
++#define SPRD_RTC_AUXALM_EN BIT(6)
++#define SPRD_RTC_SPG_UPD_EN BIT(7)
++#define SPRD_RTC_SEC_UPD_EN BIT(8)
++#define SPRD_RTC_MIN_UPD_EN BIT(9)
++#define SPRD_RTC_HOUR_UPD_EN BIT(10)
++#define SPRD_RTC_DAY_UPD_EN BIT(11)
++#define SPRD_RTC_ALMSEC_UPD_EN BIT(12)
++#define SPRD_RTC_ALMMIN_UPD_EN BIT(13)
++#define SPRD_RTC_ALMHOUR_UPD_EN BIT(14)
++#define SPRD_RTC_ALMDAY_UPD_EN BIT(15)
++#define SPRD_RTC_INT_MASK GENMASK(15, 0)
++
++#define SPRD_RTC_TIME_INT_MASK                                              \
++	(SPRD_RTC_SEC_UPD_EN | SPRD_RTC_MIN_UPD_EN | SPRD_RTC_HOUR_UPD_EN | \
++	 SPRD_RTC_DAY_UPD_EN)
+ 
+-#define SPRD_RTC_ALMTIME_INT_MASK				\
+-	(SPRD_RTC_ALMSEC_UPD_EN | SPRD_RTC_ALMMIN_UPD_EN |	\
++#define SPRD_RTC_ALMTIME_INT_MASK                          \
++	(SPRD_RTC_ALMSEC_UPD_EN | SPRD_RTC_ALMMIN_UPD_EN | \
+ 	 SPRD_RTC_ALMHOUR_UPD_EN | SPRD_RTC_ALMDAY_UPD_EN)
+ 
+-#define SPRD_RTC_ALM_INT_MASK			\
+-	(SPRD_RTC_SEC_EN | SPRD_RTC_MIN_EN |	\
+-	 SPRD_RTC_HOUR_EN | SPRD_RTC_DAY_EN |	\
+-	 SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN)
++#define SPRD_RTC_ALM_INT_MASK                                   \
++	(SPRD_RTC_SEC_EN | SPRD_RTC_MIN_EN | SPRD_RTC_HOUR_EN | \
++	 SPRD_RTC_DAY_EN | SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN)
+ 
+ /* second/minute/hour/day values mask definition */
+-#define SPRD_RTC_SEC_MASK		GENMASK(5, 0)
+-#define SPRD_RTC_MIN_MASK		GENMASK(5, 0)
+-#define SPRD_RTC_HOUR_MASK		GENMASK(4, 0)
+-#define SPRD_RTC_DAY_MASK		GENMASK(15, 0)
++#define SPRD_RTC_SEC_MASK GENMASK(5, 0)
++#define SPRD_RTC_MIN_MASK GENMASK(5, 0)
++#define SPRD_RTC_HOUR_MASK GENMASK(4, 0)
++#define SPRD_RTC_DAY_MASK GENMASK(15, 0)
+ 
+ /* alarm lock definition for SPRD_RTC_SPG_UPD register */
+-#define SPRD_RTC_ALMLOCK_MASK		GENMASK(7, 0)
+-#define SPRD_RTC_ALM_UNLOCK		0xa5
+-#define SPRD_RTC_ALM_LOCK		(~SPRD_RTC_ALM_UNLOCK &	\
+-					 SPRD_RTC_ALMLOCK_MASK)
++#define SPRD_RTC_ALMLOCK_MASK GENMASK(7, 0)
++#define SPRD_RTC_ALM_UNLOCK 0xa5
++#define SPRD_RTC_ALM_LOCK (~SPRD_RTC_ALM_UNLOCK & SPRD_RTC_ALMLOCK_MASK)
+ 
+ /* SPG values definition for SPRD_RTC_SPG_UPD register */
+-#define SPRD_RTC_POWEROFF_ALM_FLAG	BIT(8)
++#define SPRD_RTC_POWEROFF_ALM_FLAG BIT(8)
+ 
+ /* power control/status definition */
+-#define SPRD_RTC_POWER_RESET_VALUE	0x96
+-#define SPRD_RTC_POWER_STS_CLEAR	GENMASK(7, 0)
+-#define SPRD_RTC_POWER_STS_SHIFT	8
+-#define SPRD_RTC_POWER_STS_VALID	\
++#define SPRD_RTC_POWER_RESET_VALUE 0x96
++#define SPRD_RTC_POWER_STS_CLEAR GENMASK(7, 0)
++#define SPRD_RTC_POWER_STS_SHIFT 8
++#define SPRD_RTC_POWER_STS_VALID \
+ 	(~SPRD_RTC_POWER_RESET_VALUE << SPRD_RTC_POWER_STS_SHIFT)
+ 
+ /* timeout of synchronizing time and alarm registers (us) */
+-#define SPRD_RTC_POLL_TIMEOUT		200000
+-#define SPRD_RTC_POLL_DELAY_US		20000
++#define SPRD_RTC_POLL_TIMEOUT 200000
++#define SPRD_RTC_POLL_DELAY_US 20000
+ 
+ struct sprd_rtc {
+-	struct rtc_device	*rtc;
+-	struct regmap		*regmap;
+-	struct device		*dev;
+-	u32			base;
+-	int			irq;
+-	bool			valid;
++	struct rtc_device *rtc;
++	struct regmap *regmap;
++	struct device *dev;
++	u32 base;
++	int irq;
++	bool valid;
+ };
+ 
+ /*
+@@ -448,16 +446,14 @@
+ 	if (alrm->enabled) {
+ 		ret = regmap_update_bits(rtc->regmap,
+ 					 rtc->base + SPRD_RTC_INT_EN,
+-					 SPRD_RTC_ALARM_EN,
+-					 SPRD_RTC_ALARM_EN);
++					 SPRD_RTC_ALARM_EN, SPRD_RTC_ALARM_EN);
+ 		if (ret)
+ 			return ret;
+ 
+ 		/* unlock the alarm to enable the alarm function. */
+ 		ret = sprd_rtc_lock_alarm(rtc, false);
+ 	} else {
+-		regmap_update_bits(rtc->regmap,
+-				   rtc->base + SPRD_RTC_INT_EN,
++		regmap_update_bits(rtc->regmap, rtc->base + SPRD_RTC_INT_EN,
+ 				   SPRD_RTC_ALARM_EN, 0);
+ 
+ 		/*
+@@ -476,10 +472,10 @@
+ 	int ret;
+ 
+ 	if (enabled) {
+-		ret = regmap_update_bits(rtc->regmap,
+-					 rtc->base + SPRD_RTC_INT_EN,
+-					 SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN,
+-					 SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN);
++		ret = regmap_update_bits(
++			rtc->regmap, rtc->base + SPRD_RTC_INT_EN,
++			SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN,
++			SPRD_RTC_ALARM_EN | SPRD_RTC_AUXALM_EN);
+ 		if (ret)
+ 			return ret;
+ 
+@@ -559,6 +555,205 @@
+ 				  SPRD_RTC_ALARM_EN, SPRD_RTC_ALARM_EN);
+ }
+ 
++enum udx_boot_target { UDX_BOOT_NONE, UDX_BOOT_OPENWRT, UDX_BOOT_RECOVERY };
++static int trial_boot_target(void)
++{
++	const char *policy, *target;
++
++	if (!of_find_property(of_chosen, "udx,boot-policy", NULL))
++		return of_find_property(of_chosen, "udx,boot-target", NULL) ?
++			       -EINVAL :
++			       UDX_BOOT_NONE;
++	if (of_property_read_string(of_chosen, "udx,boot-policy", &policy) ||
++	    strcmp(policy, "openwrt-v1") ||
++	    of_property_read_string(of_chosen, "udx,boot-target", &target) ||
++	    !of_property_read_bool(of_chosen, "udx,trial-local-lease"))
++		return -EINVAL;
++	if (!strcmp(target, "openwrt"))
++		return UDX_BOOT_OPENWRT;
++	if (!strcmp(target, "recovery"))
++		return UDX_BOOT_RECOVERY;
++	return -EINVAL;
++}
++
++static unsigned int trial_ready_stage(void)
++{
++	return trial_boot_target() == UDX_BOOT_RECOVERY ?
++		       UDX_RTC_RECOVERY_READY :
++		       UDX_RTC_RUNTIME_VERIFIED;
++}
++
++static bool trial_local_enabled(struct sprd_rtc *rtc)
++{
++	return rtc->base == 0x200 && trial_boot_target() > UDX_BOOT_NONE &&
++	       of_property_read_bool(of_chosen, "udx,trial-rtc-stages");
++}
++
++/*
++ * The trial profile exposes forward-only userspace checkpoints.
++ * The regmap owns the ADI channel here; the raw early writer has finished.
++ */
++static int udx_trial_stage_set(struct sprd_rtc *rtc, unsigned int from,
++			       unsigned int to)
++{
++	unsigned int spg, raw;
++	int ret;
++
++	if (rtc->base != 0x200 ||
++	    !of_property_read_bool(of_chosen, "udx,trial-rtc-stages"))
++		return -ENODEV;
++	ret = regmap_read(rtc->regmap, rtc->base + 0x50, &spg);
++	if (ret)
++		return ret;
++	if (spg != from || !udx_rtc_stage_value(from) ||
++	    !udx_rtc_stage_value(to))
++		return -EPROTO;
++	ret = regmap_write(rtc->regmap, rtc->base + 0x38, 0x80);
++	if (ret)
++		return ret;
++	ret = regmap_read(rtc->regmap, rtc->base + 0x34, &raw);
++	if (ret)
++		return ret;
++	if (raw & 0x80)
++		return -EIO;
++	ret = regmap_write(rtc->regmap, rtc->base + 0x54, to);
++	if (ret)
++		return ret;
++	ret = regmap_read_poll_timeout(rtc->regmap, rtc->base + 0x34, raw,
++				       raw & 0x80, 1000, 200000);
++	if (ret)
++		return ret;
++	ret = regmap_read(rtc->regmap, rtc->base + 0x50, &spg);
++	if (ret)
++		return ret;
++	if (spg != to)
++		return -EIO;
++	ret = regmap_write(rtc->regmap, rtc->base + 0x38, 0x80);
++	if (ret)
++		return ret;
++	dev_info(rtc->dev,
++		 "trial checkpoint %04x -> %04x; PMIC deadline untouched\n",
++		 from, to);
++	return 0;
++}
++
++static ssize_t udx_trial_stage_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	struct sprd_rtc *rtc = dev_get_drvdata(dev);
++	unsigned int value;
++	int ret = regmap_read(rtc->regmap, rtc->base + 0x50, &value);
++
++	return ret ? ret : sysfs_emit(buf, "%04x\n", value);
++}
++
++static ssize_t udx_trial_stage_store(struct device *dev,
++				     struct device_attribute *attr,
++				     const char *buf, size_t count)
++{
++	struct sprd_rtc *rtc = dev_get_drvdata(dev);
++	unsigned int from, to;
++	int ret;
++
++	if (!trial_local_enabled(rtc))
++		return -EOPNOTSUPP;
++	if (sysfs_streq(buf, "initramfs")) {
++		from = UDX_RTC_DRIVER_FRAMEWORK;
++		to = UDX_RTC_INITRAMFS;
++	} else if (sysfs_streq(buf, "runtime")) {
++		from = UDX_RTC_INITRAMFS;
++		to = trial_ready_stage();
++	} else {
++		return -EINVAL;
++	}
++	mutex_lock(&rtc->rtc->ops_lock);
++	/* A manually restarted owner may reclaim the already-ready runtime. */
++	if (from == UDX_RTC_INITRAMFS) {
++		unsigned int stage;
++
++		ret = regmap_read(rtc->regmap, rtc->base + 0x50, &stage);
++		if (ret || stage == to)
++			goto out;
++	}
++	ret = udx_trial_stage_set(rtc, from, to);
++out:
++	mutex_unlock(&rtc->rtc->ops_lock);
++	return ret ? ret : count;
++}
++
++static DEVICE_ATTR_RW(udx_trial_stage);
++
++/* Only the existing RTC stage and reboot-reason ABI belongs here. */
++static int udx_trial_reboot_target(struct sprd_rtc *rtc, bool recovery)
++{
++	unsigned int prior;
++	int ret;
++
++	ret = udx_trial_stage_set(rtc, trial_ready_stage(),
++				 recovery ? UDX_RTC_RECOVERY_READY : UDX_RTC_ORIGINAL);
++	if (ret)
++		return ret;
++	ret = regmap_read(rtc->regmap, 0x1bac, &prior);
++	if (ret)
++		return ret;
++	return regmap_write(rtc->regmap, 0x1bac,
++			    (prior & 0x200u) | (recovery ? 0x20 : 0x40));
++}
++
++static ssize_t udx_boot_policy_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	int target = trial_boot_target();
++
++	if (target <= UDX_BOOT_NONE)
++		return -ENODEV;
++	return sysfs_emit(buf, "policy=openwrt-v1 target=%s ready_stage=%04x\n",
++			  target == UDX_BOOT_RECOVERY ? "recovery" : "openwrt",
++			  trial_ready_stage());
++}
++
++static DEVICE_ATTR_RO(udx_boot_policy);
++static ssize_t udx_trial_reboot_store(struct device *dev,
++				      struct device_attribute *attr,
++				      const char *buf, size_t count)
++{
++	struct sprd_rtc *rtc = dev_get_drvdata(dev);
++	char target[16], extra;
++	int ret, boot_target = trial_boot_target();
++	bool recovery = false;
++
++	if (sscanf(buf, "%15s %c", target, &extra) != 1)
++		return -EINVAL;
++	if (boot_target <= UDX_BOOT_NONE)
++		return -ENODEV;
++	if (!strcmp(target, "recovery"))
++		recovery = true;
++	else if (strcmp(target, "upgrade") && strcmp(target, "openwrt"))
++		return -EINVAL;
++	mutex_lock(&rtc->rtc->ops_lock);
++	ret = trial_local_enabled(rtc) ?
++		udx_trial_reboot_target(rtc, recovery) : -ENODEV;
++	mutex_unlock(&rtc->rtc->ops_lock);
++	if (ret)
++		dev_warn(dev, "trial reboot %s stage/reason failed: %d\n",
++			 target, ret);
++	else
++		dev_info(dev, "trial reboot %s stage/reason recorded\n",
++			 target);
++	return ret ? ret : count;
++}
++
++static DEVICE_ATTR_WO(udx_trial_reboot);
++static struct attribute *udx_trial_attrs[] = {
++	&dev_attr_udx_trial_stage.attr,
++	&dev_attr_udx_boot_policy.attr,
++	&dev_attr_udx_trial_reboot.attr,
++	NULL,
++};
++static const struct attribute_group udx_trial_group = {
++	.attrs = udx_trial_attrs,
++};
++
+ static int sprd_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct device_node *node = pdev->dev.of_node;
+@@ -623,13 +818,25 @@
+ 		device_init_wakeup(&pdev->dev, false);
+ 		return ret;
+ 	}
++	if (of_property_read_bool(of_chosen, "udx,trial-rtc-stages")) {
++		ret = udx_trial_stage_set(rtc, UDX_RTC_DRIVER_FRAMEWORK,
++					  UDX_RTC_DRIVER_FRAMEWORK);
++		if (!ret)
++			ret = devm_device_add_group(&pdev->dev,
++						    &udx_trial_group);
++		if (ret)
++			dev_warn(&pdev->dev,
++				 "trial checkpoint setup failed: %d\n", ret);
++	}
+ 
+ 	return 0;
+ }
+ 
+ static const struct of_device_id sprd_rtc_of_match[] = {
+-	{ .compatible = "sprd,sc2731-rtc", },
+-	{ },
++	{
++		.compatible = "sprd,sc2731-rtc",
++	},
++	{},
+ };
+ MODULE_DEVICE_TABLE(of, sprd_rtc_of_match);
+ 
+@@ -642,6 +849,6 @@
+ };
+ module_platform_driver(sprd_rtc_driver);
+ 
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Spreadtrum RTC Device Driver");
+ MODULE_AUTHOR("Baolin Wang <baolin.wang@spreadtrum.com>");
+diff --git a/drivers/soc/sprd/Kconfig b/drivers/soc/sprd/Kconfig
+--- a/drivers/soc/sprd/Kconfig
++++ b/drivers/soc/sprd/Kconfig
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++source "drivers/soc/sprd/modem/sipc_v2/Kconfig"
+diff --git a/drivers/soc/sprd/Makefile b/drivers/soc/sprd/Makefile
+--- a/drivers/soc/sprd/Makefile
++++ b/drivers/soc/sprd/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_SPRD_SIPC) += modem/sipc_v2/
+diff --git a/drivers/soc/sprd/modem/sipc_v2/sipc.c b/drivers/soc/sprd/modem/sipc_v2/sipc.c
+--- a/drivers/soc/sprd/modem/sipc_v2/sipc.c
++++ b/drivers/soc/sprd/modem/sipc_v2/sipc.c
+@@ -0,0 +1,416 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (C) 2019 Spreadtrum Communications Inc.
++ *
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <linux/debugfs.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of_address.h>
++#include <linux/of_device.h>
++#include <linux/of.h>
++#include <linux/of_irq.h>
++#include <linux/platform_device.h>
++#include <linux/sched.h>
++#include <linux/slab.h>
++#include <linux/spinlock.h>
++#include <linux/wait.h>
++#include <linux/sipc.h>
++#include <linux/remoteproc.h>
++#include <linux/sizes.h>
++
++#include "sipc_priv.h"
++
++#define MBOX_BAMK "mbox"
++#define PCIE_BAMK "pcie"
++
++#if defined(CONFIG_DEBUG_FS)
++void sipc_debug_putline(struct seq_file *m, char c, int n)
++{
++	char buf[300];
++	int i, max, len;
++
++	/* buf will end with '\n' and 0 */
++	max = ARRAY_SIZE(buf) - 2;
++	len = (n > max) ? max : n;
++
++	for (i = 0; i < len; i++)
++		buf[i] = c;
++
++	buf[i] = '\n';
++	buf[i + 1] = 0;
++
++	seq_puts(m, buf);
++}
++EXPORT_SYMBOL_GPL(sipc_debug_putline);
++#endif
++
++static u32 sipc_rxirq_status(u8 dst)
++{
++	return 0;
++}
++
++static void sipc_rxirq_clear(u8 dst)
++{
++}
++
++static int sipc_txirq_trigger(u8 dst, u64 msg)
++{
++	struct smsg_ipc *ipc;
++
++	ipc = smsg_ipcs[dst];
++
++	if (ipc) {
++#ifdef CONFIG_SPRD_SIPC_MBOX_CLIENT
++		if (ipc->type == SIPC_BASE_MBOX) {
++			struct udx710_smsg message;
++
++			message.channel = msg;
++			message.type = msg >> 8;
++			message.flag = msg >> 16;
++			message.value = msg >> 32;
++			return udx710_smsg_link_send(ipc->mbox_link, &message);
++		}
++#endif
++#if defined(CONFIG_SPRD_MAILBOX) && !defined(CONFIG_SPRD_SIPC_MBOX_CLIENT)
++		if (ipc->type == SIPC_BASE_MBOX)
++			return mbox_raw_sent(ipc->core_id, msg);
++#endif
++
++		if (ipc->type == SIPC_BASE_PCIE) {
++#ifdef CONFIG_SPRD_PCIE_EP_DEVICE
++			sprd_ep_dev_raise_irq(ipc->ep_dev, PCIE_EP_SIPC_IRQ);
++#endif
++
++#ifdef CONFIG_PCIE_EPF_SPRD
++			sprd_pci_epf_raise_irq(ipc->ep_fun, SPRD_EPF_SIPC_IRQ);
++#endif
++			return 0;
++		}
++	}
++	return -EOPNOTSUPP;
++}
++
++static int sipc_parse_dt(struct smsg_ipc *ipc, struct device_node *np,
++			 struct device *dev)
++{
++	u32 val[3];
++	int ret;
++	const char *type;
++
++	/* get name */
++	ret = of_property_read_string(np, "sprd,name", &ipc->name);
++	if (ret)
++		return ret;
++
++	pr_debug("sipc: name=%s\n", ipc->name);
++
++	/* get sipc type, optional */
++	if (of_property_read_string(np, "sprd,type", &type) == 0) {
++		pr_debug("sipc: type=%s\n", type);
++		if (strcmp(MBOX_BAMK, type) == 0)
++			ipc->type = SIPC_BASE_MBOX;
++		else if (strcmp(PCIE_BAMK, type) == 0)
++			ipc->type = SIPC_BASE_PCIE;
++		else
++			return -EINVAL;
++	}
++
++	/* get sipc client, optional */
++	if (of_property_read_u32_array(np, "sprd,client", val, 1) == 0) {
++		if (val[0] > 1)
++			return -EINVAL;
++		ipc->client = (u8)val[0];
++		pr_debug("sipc: client=%d\n", ipc->client);
++	}
++
++	/* get sipc dst */
++	ret = of_property_read_u32_array(np, "sprd,dst", val, 1);
++	if (!ret) {
++		if (val[0] >= SIPC_ID_NR)
++			return -EINVAL;
++		ipc->dst = (u8)val[0];
++		pr_debug("sipc: dst =%d\n", ipc->dst);
++	}
++
++	if (ret || ipc->dst >= SIPC_ID_NR) {
++		pr_err("sipc: dst err, ret =%d.\n", ret);
++		return ret;
++	}
++
++#if defined(CONFIG_SPRD_MAILBOX) && !defined(CONFIG_SPRD_SIPC_MBOX_CLIENT)
++	if (ipc->type == SIPC_BASE_MBOX) {
++		/* get core id */
++		ipc->core_id = (u8)MBOX_INVALID_CORE;
++		ret = of_property_read_u32_array(np, "sprd,core", val, 1);
++		if (!ret) {
++			ipc->core_id = (u8)val[0];
++			pr_debug("sipc: core=%d\n", ipc->core_id);
++		} else {
++			pr_err("sipc: core err, ret =%d.\n", ret);
++			return ret;
++		}
++
++		/* get core sensor id, optional*/
++		ipc->core_sensor_id = (u8)MBOX_INVALID_CORE;
++		if (of_property_read_u32_array(np, "sprd,core_sensor", val,
++					       1) == 0) {
++			ipc->core_sensor_id = (u8)val[0];
++			pr_debug("sipc: core_sensor=%d\n", ipc->core_sensor_id);
++		}
++	}
++#endif
++
++#ifdef CONFIG_SPRD_PCIE_EP_DEVICE
++	if (ipc->type == SIPC_BASE_PCIE) {
++		ipc->irq = PCIE_EP_SIPC_IRQ;
++		ret = of_property_read_u32_array(np, "sprd,ep-dev",
++						 &ipc->ep_dev, 1);
++		pr_debug("sipc: ep_dev=%d\n", ipc->ep_dev);
++		if (ret || ipc->ep_dev >= PCIE_EP_NR) {
++			pr_err("sipc: ep_dev err, ret =%d.\n", ret);
++			return ret;
++		}
++	}
++#endif
++
++#ifdef CONFIG_PCIE_EPF_SPRD
++	if (ipc->type == SIPC_BASE_PCIE) {
++		ret = of_property_read_u32_array(np, "sprd,ep-fun",
++						 &ipc->ep_fun, 1);
++		pr_debug("sipc: ep_fun=%d\n", ipc->ep_fun);
++		if (ret || ipc->ep_fun >= SPRD_FUNCTION_MAX) {
++			pr_err("sipc: ep_fun err, ret =%d.\n", ret);
++			return ret;
++		}
++
++		/* parse doolbell irq */
++		ret = of_irq_get(np, 0);
++		if (ret < 0) {
++			pr_err("sipc: doorbell irq err, ret=%d\n", ret);
++			return -EINVAL;
++		}
++		ipc->irq = ret;
++		pr_debug("sipc: irq=%d\n", ipc->irq);
++	}
++#endif
++
++	/* get smem type */
++	ret = of_property_read_u32_array(np, "sprd,smem-type", &ipc->smem_type,
++					 1);
++	if (ret)
++		ipc->smem_type = SMEM_LOCAL;
++
++	pr_debug("sipc: smem_type = %d, ret =%d\n", ipc->smem_type, ret);
++
++	/* get smem info */
++	ret = of_property_read_u32_array(np, "sprd,smem-info", val, 3);
++	if (ret) {
++		pr_err("sipc: parse smem info failed.\n");
++		return ret;
++	}
++	ipc->smem_base = val[0];
++	ipc->dst_smem_base = val[1];
++	ipc->smem_size = val[2];
++	pr_debug("sipc: smem_base=0x%x, dst_smem_base=0x%x, smem_size=0x%x\n",
++		 ipc->smem_base, ipc->dst_smem_base, ipc->smem_size);
++
++	/* try to get high_offset */
++	ret = of_property_read_u32_array(np, "sprd,high-offset", val, 2);
++	if (!ret) {
++		ipc->high_offset = val[0];
++		ipc->dst_high_offset = val[1];
++	}
++	pr_debug("sipc:  high_offset=0x%x, dst_high_offset=0x%x\n",
++		 ipc->high_offset, ipc->dst_high_offset);
++
++	if (ipc->type == SIPC_BASE_PCIE) {
++		/* need wait pcie linkup */
++		ipc->suspend = 1;
++		/* pcie sipc, the host must use loacal SMEM_LOCAL */
++		if (!ipc->client && ipc->smem_type != SMEM_LOCAL) {
++			pr_err("sipc: host must use local smem!");
++			return -EINVAL;
++		}
++	}
++
++	return 0;
++}
++
++#ifdef CONFIG_SPRD_SIPC_MBOX_CLIENT
++static int sipc_validate_local_peer(struct smsg_ipc *ipc,
++				    struct device_node *np)
++{
++	struct of_phandle_args args;
++	u32 core;
++	int index, ret;
++
++	if (ipc->type != SIPC_BASE_MBOX || ipc->client ||
++	    ipc->smem_type != SMEM_LOCAL ||
++	    !sipc_local_peer_supported(ipc->dst))
++		return -EOPNOTSUPP;
++	/* These captured board peers all use the low 32-bit AP address domain. */
++	if (ipc->high_offset || ipc->dst_high_offset)
++		return -EOPNOTSUPP;
++	if (ipc->dst == SIPC_ID_PM_SYS) {
++		/* The PM peer uses AON SRAM, not the DDR-backed modem pool. */
++		if (ipc->smem_base != 0x8400 ||
++		    ipc->dst_smem_base != 0x60008400 ||
++		    ipc->smem_size != 0x2000)
++			return -EOPNOTSUPP;
++	} else if (ipc->smem_base < 0x87800000 || !ipc->smem_size ||
++		   ipc->smem_size > 0x800000 ||
++		   (u64)ipc->smem_base + ipc->smem_size > 0x88000000 ||
++		   ipc->dst_smem_base != ipc->smem_base) {
++		/* DDR subpools must remain inside the boot-DT SIPC reservation. */
++		return -EINVAL;
++	}
++
++	index = of_property_match_string(np, "mbox-names", "smsg");
++	if (index < 0)
++		return index;
++	ret = of_parse_phandle_with_args(np, "mboxes", "#mbox-cells", index,
++					 &args);
++	if (ret)
++		return ret;
++	ret = args.args_count == 1 && args.args[0] < 9 ? 0 : -EINVAL;
++	if (!ret) {
++		ipc->core_id = args.args[0];
++		if (!of_property_read_u32(np, "sprd,core", &core) &&
++		    (core >= 9 || core != ipc->core_id))
++			ret = -EINVAL;
++	}
++	of_node_put(args.np);
++	return ret;
++}
++#endif
++
++static void sipc_rproc_put(void *data)
++{
++	rproc_put(data);
++}
++
++static int sipc_probe(struct platform_device *pdev)
++{
++	struct rproc *pmsys = NULL;
++	struct smsg_ipc *ipc;
++	struct device_node *np;
++	int ret;
++
++	if (pdev->dev.of_node) {
++		np = pdev->dev.of_node;
++		ipc = devm_kzalloc(&pdev->dev, sizeof(struct smsg_ipc),
++				   GFP_KERNEL);
++		if (!ipc)
++			return -ENOMEM;
++
++		ret = sipc_parse_dt(ipc, np, &pdev->dev);
++		if (ret)
++			return ret;
++		ipc->dev = &pdev->dev;
++		if (ipc->dst == SIPC_ID_PM_SYS &&
++		    of_find_property(np, "sprd,pm-sys", NULL)) {
++			u32 handle;
++
++			ret = of_property_read_u32(np, "sprd,pm-sys", &handle);
++			if (ret)
++				return ret;
++			pmsys = rproc_get_by_phandle(handle);
++			if (!pmsys)
++				return -EPROBE_DEFER;
++			ret = devm_add_action_or_reset(&pdev->dev, sipc_rproc_put,
++						      pmsys);
++			if (ret)
++				return ret;
++			if (!device_link_add(&pdev->dev, pmsys->dev.parent,
++					     DL_FLAG_AUTOREMOVE_CONSUMER))
++				return -ENOMEM;
++		}
++#ifdef CONFIG_SPRD_SIPC_MBOX_CLIENT
++		ret = sipc_validate_local_peer(ipc, np);
++		if (ret)
++			return ret;
++#endif
++
++		ipc->rxirq_status = sipc_rxirq_status;
++		ipc->rxirq_clear = sipc_rxirq_clear;
++		ipc->txirq_trigger = sipc_txirq_trigger;
++		init_waitqueue_head(&ipc->suspend_wait);
++		spin_lock_init(&ipc->suspend_pinlock);
++		spin_lock_init(&ipc->txpinlock);
++
++		ret = smsg_ipc_create(ipc);
++		if (ret)
++			return ret;
++		/* PM_SYS sends OPEN during startup. Publish the mailbox receiver
++		 * first; UART/DDR consumers follow this completed endpoint probe.
++		 */
++		if (pmsys) {
++			ret = rproc_boot(pmsys);
++			if (ret) {
++				smsg_ipc_destroy(ipc);
++				return ret;
++			}
++		}
++		platform_set_drvdata(pdev, ipc);
++	}
++	return 0;
++}
++
++static void sipc_remove(struct platform_device *pdev)
++{
++	struct smsg_ipc *ipc = platform_get_drvdata(pdev);
++
++	smsg_ipc_destroy(ipc);
++
++	devm_kfree(&pdev->dev, ipc);
++}
++
++static const struct of_device_id sipc_match_table[] = {
++	{
++		.compatible = "sprd,sipc",
++	},
++	{},
++};
++
++static struct platform_driver sipc_driver = {
++	.driver = {
++		.owner = THIS_MODULE,
++		.name = "sipc",
++#ifdef CONFIG_SPRD_SIPC_MBOX_CLIENT
++		.suppress_bind_attrs = true,
++#endif
++		.of_match_table = sipc_match_table,
++	},
++	.probe = sipc_probe,
++	.remove = sipc_remove,
++};
++
++static int __init sipc_init(void)
++{
++	smsg_init_channel2index();
++	return platform_driver_register(&sipc_driver);
++}
++
++static void __exit sipc_exit(void)
++{
++	platform_driver_unregister(&sipc_driver);
++}
++
++subsys_initcall_sync(sipc_init);
++module_exit(sipc_exit);
++
++MODULE_AUTHOR("Wenping Zhou");
++MODULE_DESCRIPTION("SIPC module driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/thermal/sprd_thermal.c b/drivers/thermal/sprd_thermal.c
+--- a/drivers/thermal/sprd_thermal.c
++++ b/drivers/thermal/sprd_thermal.c
+@@ -5,11 +5,13 @@
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/slab.h>
+ #include <linux/thermal.h>
++#include "thermal_hwmon.h"
+ 
+ #define SPRD_THM_CTL			0x0
+ #define SPRD_THM_INT_EN			0x4
+@@ -85,10 +87,15 @@
+ 	const struct sprd_thm_variant_data *var_data;
+ 	struct sprd_thermal_sensor *sensor[SPRD_THM_MAX_SENSOR];
+ 	struct clk *clk;
++	struct clk *functional_clk;
++	struct device *dev;
++	struct mutex lock;
++	bool ready;
++	bool clock_enabled;
++	u32 sensor_mask;
+ 	void __iomem *base;
+ 	u32 ratio_off;
+ 	int ratio_sign;
+-	int nr_sensors;
+ };
+ 
+ /*
+@@ -101,11 +108,25 @@
+ struct sprd_thm_variant_data {
+ 	u32 ideal_k;
+ 	u32 ideal_b;
++	u32 detect_period;
++	u32 monitor_period;
++	bool strict_calibration;
+ };
+ 
+ static const struct sprd_thm_variant_data ums512_data = {
+ 	.ideal_k = 262,
+ 	.ideal_b = 66400,
++	/* Preserve the existing UMS512 programming until separately verified. */
++	.detect_period = SPRD_THM_DET_PERIOD,
++	.monitor_period = SPRD_THM_MON_PERIOD,
++};
++
++static const struct sprd_thm_variant_data orca_data = {
++	.ideal_k = 262,
++	.ideal_b = 66400,
++	.detect_period = SPRD_THM_DET_PERIOD_DATA,
++	.monitor_period = SPRD_THM_MON_PERIOD_DATA,
++	.strict_calibration = true,
+ };
+ 
+ static inline void sprd_thm_update_bits(void __iomem *reg, u32 mask, u32 val)
+@@ -122,25 +143,23 @@
+ 			     u32 *val)
+ {
+ 	struct nvmem_cell *cell;
+-	void *buf;
+-	size_t len;
++	u8 *buf;
++	size_t len, i;
+ 
+ 	cell = of_nvmem_cell_get(np, cell_id);
+ 	if (IS_ERR(cell))
+ 		return PTR_ERR(cell);
+-
+ 	buf = nvmem_cell_read(cell, &len);
+ 	nvmem_cell_put(cell);
+ 	if (IS_ERR(buf))
+ 		return PTR_ERR(buf);
+-
+-	if (len > sizeof(u32)) {
++	if (!len || len > sizeof(*val)) {
+ 		kfree(buf);
+ 		return -EINVAL;
+ 	}
+-
+-	memcpy(val, buf, len);
+-
++	*val = 0;
++	for (i = 0; i < len; i++)
++		*val |= (u32)buf[i] << (i * 8);
+ 	kfree(buf);
+ 	return 0;
+ }
+@@ -160,6 +179,11 @@
+ 	if (ret)
+ 		return ret;
+ 
++	if (thm->var_data->strict_calibration) {
++		if (dt_offset < 0 || dt_offset > 255 || thm->ratio_off > 127)
++			return -ERANGE;
++
++	}
+ 	ratio += thm->ratio_sign * thm->ratio_off;
+ 
+ 	/*
+@@ -171,6 +195,8 @@
+ 	 */
+ 	sen->cal_slope = (thm->var_data->ideal_k * ratio) / 1000;
+ 	sen->cal_offset = thm->var_data->ideal_b + (dt_offset - 128) * 250;
++	if (sen->cal_slope <= 0)
++		return -ERANGE;
+ 
+ 	return 0;
+ }
+@@ -181,7 +207,7 @@
+ 	rawdata = clamp(rawdata, SPRD_THM_RAW_DATA_LOW, SPRD_THM_RAW_DATA_HIGH);
+ 
+ 	/*
+-	 * According to the thermal datasheet, the formula of converting
++	 * According to thermal datasheet, the formula of converting
+ 	 * adc value to the temperature value should be:
+ 	 * T_final = k_cal * x - b_cal.
+ 	 */
+@@ -190,31 +216,43 @@
+ 
+ static int sprd_thm_temp_to_rawdata(int temp, struct sprd_thermal_sensor *sen)
+ {
+-	u32 val;
++	int val;
+ 
+ 	temp = clamp(temp, SPRD_THM_TEMP_LOW, SPRD_THM_TEMP_HIGH);
+ 
+ 	/*
+-	 * According to the thermal datasheet, the formula of converting
++	 * According to thermal datasheet, the formula of converting
+ 	 * adc value to the temperature value should be:
+ 	 * T_final = k_cal * x - b_cal.
+ 	 */
+ 	val = (temp + sen->cal_offset) / sen->cal_slope;
+ 
+-	return min(val, SPRD_THM_RAW_DATA_HIGH - 1);
++	return clamp(val, 0, SPRD_THM_RAW_DATA_HIGH - 1);
+ }
+ 
+ static int sprd_thm_read_temp(struct thermal_zone_device *tz, int *temp)
+ {
+ 	struct sprd_thermal_sensor *sen = thermal_zone_device_priv(tz);
++	struct sprd_thermal_data *thm = sen->data;
+ 	u32 data;
++	int ret = 0;
+ 
+-	data = readl(sen->data->base + SPRD_THM_TEMP(sen->id)) &
+-		SPRD_THM_RAW_READ_MSK;
+-
++	mutex_lock(&thm->lock);
++	if (!thm->ready) {
++		ret = -EAGAIN;
++		goto out;
++	}
++	data = readl(thm->base + SPRD_THM_TEMP(sen->id)) &
++	       SPRD_THM_RAW_READ_MSK;
++	if (thm->var_data->strict_calibration &&
++	    data > SPRD_THM_RAW_DATA_HIGH) {
++		ret = -ERANGE;
++		goto out;
++	}
+ 	*temp = sprd_thm_rawdata_to_temp(sen, data);
+-
+-	return 0;
++out:
++	mutex_unlock(&thm->lock);
++	return ret;
+ }
+ 
+ static const struct thermal_zone_device_ops sprd_thm_ops = {
+@@ -307,7 +345,8 @@
+ {
+ 	/* Set the period of two valid temperature detection action */
+ 	sprd_thm_update_bits(thm->base + SPRD_THM_DET_PERIOD,
+-			     SPRD_THM_DET_PERIOD_MASK, SPRD_THM_DET_PERIOD);
++			     SPRD_THM_DET_PERIOD_MASK,
++			     thm->var_data->detect_period);
+ 
+ 	/* Set the sensors' monitor mode */
+ 	sprd_thm_update_bits(thm->base + SPRD_THM_MON_CTL,
+@@ -315,7 +354,8 @@
+ 
+ 	/* Set the sensors' monitor period */
+ 	sprd_thm_update_bits(thm->base + SPRD_THM_MON_PERIOD,
+-			     SPRD_THM_MON_PERIOD_MASK, SPRD_THM_MON_PERIOD);
++			     SPRD_THM_MON_PERIOD_MASK,
++			     thm->var_data->monitor_period);
+ }
+ 
+ static void sprd_thm_toggle_sensor(struct sprd_thermal_sensor *sen, bool on)
+@@ -328,200 +368,227 @@
+ 		thermal_zone_device_disable(tzd);
+ }
+ 
++static int sprd_thm_clocks_enable(struct sprd_thermal_data *thm)
++{
++	int ret;
++
++	ret = clk_prepare_enable(thm->functional_clk);
++	if (ret)
++		return ret;
++	if (thm->functional_clk && !clk_get_rate(thm->functional_clk)) {
++		ret = -EINVAL;
++		goto disable_function;
++	}
++	ret = clk_prepare_enable(thm->clk);
++	if (!ret)
++		return 0;
++disable_function:
++	clk_disable_unprepare(thm->functional_clk);
++	return ret;
++}
++
++static void sprd_thm_clocks_disable(struct sprd_thermal_data *thm)
++{
++	clk_disable_unprepare(thm->clk);
++	clk_disable_unprepare(thm->functional_clk);
++}
++
++static int sprd_thm_hw_start(struct sprd_thermal_data *thm)
++{
++	u32 val;
++	int ret, i;
++
++	ret = readl_poll_timeout(thm->base + SPRD_THM_CTL, val,
++				 !(val & SPRD_THM_SET_RDY_ST),
++				 SPRD_THM_RDYST_POLLING_TIME,
++				 SPRD_THM_RDYST_TIMEOUT);
++	if (ret)
++		return ret;
++	sprd_thm_para_config(thm);
++	/* Only the explicitly configured sensors may remain enabled. */
++	sprd_thm_update_bits(thm->base + SPRD_THM_CTL, GENMASK(9, 2), 0);
++	sprd_thm_update_bits(thm->base + SPRD_THM_INT_EN, GENMASK(7, 0), 0);
++	for (i = 0; i < SPRD_THM_MAX_SENSOR; i++)
++		if (thm->sensor[i])
++			sprd_thm_sensor_init(thm, thm->sensor[i]);
++	ret = sprd_thm_set_ready(thm);
++	return ret ? ret : sprd_thm_wait_temp_ready(thm);
++}
++
++static int sprd_thm_hw_stop(struct sprd_thermal_data *thm)
++{
++	int ret;
++
++	sprd_thm_update_bits(thm->base + SPRD_THM_CTL, GENMASK(9, 2), 0);
++	/* Latch sensor disable before clearing the controller enable. */
++	ret = sprd_thm_poll_ready_status(thm);
++	sprd_thm_update_bits(thm->base + SPRD_THM_CTL, SPRD_THM_EN, 0);
++	return ret;
++}
++
++static void sprd_thm_disable(void *data)
++{
++	struct sprd_thermal_data *thm = data;
++
++	mutex_lock(&thm->lock);
++	thm->ready = false;
++	if (thm->clock_enabled) {
++		if (sprd_thm_hw_stop(thm))
++			dev_warn(thm->dev,
++				 "failed to stop thermal controller\n");
++		sprd_thm_clocks_disable(thm);
++		thm->clock_enabled = false;
++	}
++	mutex_unlock(&thm->lock);
++}
++
+ static int sprd_thm_probe(struct platform_device *pdev)
+ {
+-	struct device_node *np = pdev->dev.of_node;
+-	struct device_node *sen_child;
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node, *sen_child;
+ 	struct sprd_thermal_data *thm;
+ 	struct sprd_thermal_sensor *sen;
+-	const struct sprd_thm_variant_data *pdata;
+ 	int ret, i;
+-	u32 val;
+-
+-	pdata = of_device_get_match_data(&pdev->dev);
+-	if (!pdata) {
+-		dev_err(&pdev->dev, "No matching driver data found\n");
+-		return -EINVAL;
+-	}
++	u32 val, id;
+ 
+-	thm = devm_kzalloc_obj(&pdev->dev, *thm);
+-	if (!thm)
++	thm = devm_kzalloc_obj(dev, *thm);	if (!thm)
+ 		return -ENOMEM;
+-
+-	thm->var_data = pdata;
++	thm->var_data = of_device_get_match_data(dev);
++	if (!thm->var_data)
++		return -EINVAL;
++	thm->dev = dev;
++	mutex_init(&thm->lock);
+ 	thm->base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(thm->base))
+ 		return PTR_ERR(thm->base);
+-
+-	thm->nr_sensors = of_get_child_count(np);
+-	if (thm->nr_sensors == 0 || thm->nr_sensors > SPRD_THM_MAX_SENSOR) {
+-		dev_err(&pdev->dev, "incorrect sensor count\n");
+-		return -EINVAL;
++	thm->clk = devm_clk_get(dev, "enable");
++	if (IS_ERR(thm->clk))
++		return dev_err_probe(dev, PTR_ERR(thm->clk), "enable clock\n");
++	if (of_property_match_string(np, "clock-names", "functional") >= 0) {
++		thm->functional_clk = devm_clk_get(dev, "functional");
++		if (IS_ERR(thm->functional_clk))
++			return dev_err_probe(dev, PTR_ERR(thm->functional_clk),
++					     "functional clock\n");
+ 	}
+-
+-	thm->clk = devm_clk_get_enabled(&pdev->dev, "enable");
+-	if (IS_ERR(thm->clk)) {
+-		dev_err(&pdev->dev, "failed to get enable clock\n");
+-		return PTR_ERR(thm->clk);
+-	}
+-
+-	sprd_thm_para_config(thm);
+-
++	/* Calibrate every sensor before enabling clocks or writing registers. */
+ 	ret = sprd_thm_cal_read(np, "thm_sign_cal", &val);
+ 	if (ret)
+-		return ret;
+-
+-	if (val > 0)
+-		thm->ratio_sign = -1;
+-	else
+-		thm->ratio_sign = 1;
+-
++		return dev_err_probe(dev, ret, "sign calibration\n");
++	if (thm->var_data->strict_calibration && val > 1)
++		return -ERANGE;
++	thm->ratio_sign = val ? -1 : 1;
+ 	ret = sprd_thm_cal_read(np, "thm_ratio_cal", &thm->ratio_off);
+ 	if (ret)
+-		return ret;
+-
+-	for_each_child_of_node(np, sen_child) {
+-		sen = devm_kzalloc_obj(&pdev->dev, *sen);
++		return dev_err_probe(dev, ret, "ratio calibration\n");
++	for_each_available_child_of_node(np, sen_child) {
++		ret = of_property_read_u32(sen_child, "reg", &id);
++		if (ret)			goto of_put;
++		if (id >= SPRD_THM_MAX_SENSOR || thm->sensor[id]) {
++			ret = -EINVAL;
++			goto of_put;
++		}
++		sen = devm_kzalloc_obj(dev, *sen);
+ 		if (!sen) {
+ 			ret = -ENOMEM;
+ 			goto of_put;
+ 		}
+-
++		sen->id = id;
+ 		sen->data = thm;
+-		sen->dev = &pdev->dev;
+-
+-		ret = of_property_read_u32(sen_child, "reg", &sen->id);
+-		if (ret) {
+-			dev_err(&pdev->dev, "get sensor reg failed");
+-			goto of_put;
+-		}
+-
+-		if (sen->id < 0 || sen->id >= SPRD_THM_MAX_SENSOR) {
+-			dev_err(&pdev->dev, "invalid sensor id %d\n", sen->id);
+-			ret = -EINVAL;
+-			goto of_put;
+-		}
+-
++		sen->dev = dev;
+ 		ret = sprd_thm_sensor_calibration(sen_child, thm, sen);
+-		if (ret) {
+-			dev_err(&pdev->dev, "efuse cal analysis failed");
++		if (ret)
+ 			goto of_put;
+-		}
+-
+-		sprd_thm_sensor_init(thm, sen);
+-
+-		sen->tzd = devm_thermal_of_zone_register(sen->dev,
+-							 sen->id,
+-							 sen,
+-							 &sprd_thm_ops);
+-		if (IS_ERR(sen->tzd)) {
+-			dev_err(&pdev->dev, "register thermal zone failed %d\n",
+-				sen->id);
+-			ret = PTR_ERR(sen->tzd);
+-			goto of_put;
+-		}
+-
+-		thm->sensor[sen->id] = sen;
++		thm->sensor[id] = sen;
++		thm->sensor_mask |= BIT(id);
+ 	}
+-	/* sen_child set to NULL at this point */
+-
+-	ret = sprd_thm_set_ready(thm);
++	if (!thm->sensor_mask)
++		return -EINVAL;
++	ret = sprd_thm_clocks_enable(thm);
+ 	if (ret)
+-		goto of_put;
+-
+-	ret = sprd_thm_wait_temp_ready(thm);
++		return ret;
++	thm->clock_enabled = true;
++	ret = devm_add_action_or_reset(dev, sprd_thm_disable, thm);
+ 	if (ret)
+-		goto of_put;
+-
+-	for (i = 0; i < thm->nr_sensors; i++)
+-		sprd_thm_toggle_sensor(thm->sensor[i], true);
+-
++		return ret;
++	ret = sprd_thm_hw_start(thm);
++	if (ret)
++		return dev_err_probe(dev, ret, "controller not ready\n");
++	thm->ready = true;
++	for (i = 0; i < SPRD_THM_MAX_SENSOR; i++) {
++		sen = thm->sensor[i];
++		if (!sen)
++			continue;
++		sen->tzd = devm_thermal_of_zone_register(dev, i, sen,
++							 &sprd_thm_ops);
++		if (IS_ERR(sen->tzd))
++			return dev_err_probe(dev, PTR_ERR(sen->tzd),
++					     "thermal zone %d\n", i);
++		ret = devm_thermal_add_hwmon_sysfs(dev, sen->tzd);
++		if (ret)
++			return dev_err_probe(dev, ret, "hwmon sensor %d\n", i);
++	}
+ 	platform_set_drvdata(pdev, thm);
+ 	return 0;
+-
+ of_put:
+ 	of_node_put(sen_child);
+-	return ret;
+-}
+-
+-#ifdef CONFIG_PM_SLEEP
+-static void sprd_thm_hw_suspend(struct sprd_thermal_data *thm)
+-{
+-	int i;
+-
+-	for (i = 0; i < thm->nr_sensors; i++) {
+-		sprd_thm_update_bits(thm->base + SPRD_THM_CTL,
+-				     SPRD_THM_SEN(thm->sensor[i]->id), 0);
+-	}
+-
+-	sprd_thm_update_bits(thm->base + SPRD_THM_CTL,
+-			     SPRD_THM_EN, 0x0);
++	return dev_err_probe(dev, ret, "invalid sensor or calibration\n");
+ }
+ 
+-static int sprd_thm_suspend(struct device *dev)
++static int __maybe_unused sprd_thm_suspend(struct device *dev)
+ {
+ 	struct sprd_thermal_data *thm = dev_get_drvdata(dev);
+-	int i;
+-
+-	for (i = 0; i < thm->nr_sensors; i++)
+-		sprd_thm_toggle_sensor(thm->sensor[i], false);
+-
+-	sprd_thm_hw_suspend(thm);
+-	clk_disable_unprepare(thm->clk);
+-
+-	return 0;
+-}
+-
+-static int sprd_thm_hw_resume(struct sprd_thermal_data *thm)
+-{
+-	int ret, i;
++	int ret;
+ 
+-	for (i = 0; i < thm->nr_sensors; i++) {
+-		sprd_thm_update_bits(thm->base + SPRD_THM_CTL,
+-				     SPRD_THM_SEN(thm->sensor[i]->id),
+-				     SPRD_THM_SEN(thm->sensor[i]->id));
++	mutex_lock(&thm->lock);
++	thm->ready = false;
++	ret = thm->clock_enabled ? sprd_thm_hw_stop(thm) : 0;
++	if (ret) {
++		if (!sprd_thm_hw_start(thm))
++			thm->ready = true;
++		else
++			dev_warn(dev, "failed to restore thermal controller\n");
++	} else if (thm->clock_enabled) {
++		sprd_thm_clocks_disable(thm);
++		thm->clock_enabled = false;
+ 	}
+-
+-	ret = sprd_thm_poll_ready_status(thm);
+-	if (ret)
+-		return ret;
+-
+-	writel(SPRD_THM_INT_CLR_MASK, thm->base + SPRD_THM_INT_CLR);
+-	sprd_thm_update_bits(thm->base + SPRD_THM_CTL,
+-			     SPRD_THM_EN, SPRD_THM_EN);
+-	return sprd_thm_wait_temp_ready(thm);
++	mutex_unlock(&thm->lock);
++	return ret;
+ }
+ 
+-static int sprd_thm_resume(struct device *dev)
++static int __maybe_unused sprd_thm_resume(struct device *dev)
+ {
+ 	struct sprd_thermal_data *thm = dev_get_drvdata(dev);
+-	int ret, i;
+-
+-	ret = clk_prepare_enable(thm->clk);
+-	if (ret)
+-		return ret;
+-
+-	ret = sprd_thm_hw_resume(thm);
+-	if (ret)
+-		goto disable_clk;
+-
+-	for (i = 0; i < thm->nr_sensors; i++)
+-		sprd_thm_toggle_sensor(thm->sensor[i], true);
+-
+-	return 0;
++	int ret;
+ 
+-disable_clk:
+-	clk_disable_unprepare(thm->clk);
++	mutex_lock(&thm->lock);
++	thm->ready = false;
++	if (!thm->clock_enabled) {
++		ret = sprd_thm_clocks_enable(thm);
++		if (ret)
++			goto out;
++		thm->clock_enabled = true;
++	}
++	ret = sprd_thm_hw_start(thm);
++	if (ret) {
++		sprd_thm_hw_stop(thm);
++		sprd_thm_clocks_disable(thm);
++		thm->clock_enabled = false;
++	} else {
++		thm->ready = true;
++	}
++out:
++	mutex_unlock(&thm->lock);
+ 	return ret;
+ }
+-#endif
+ 
+ static void sprd_thm_remove(struct platform_device *pdev)
+ {
+ 	struct sprd_thermal_data *thm = platform_get_drvdata(pdev);
+ 	int i;
+ 
+-	for (i = 0; i < thm->nr_sensors; i++) {
++	for (i = 0; i < SPRD_THM_MAX_SENSOR; i++) {
++		if (!thm->sensor[i])
++			continue;
+ 		sprd_thm_toggle_sensor(thm->sensor[i], false);
+ 		devm_thermal_of_zone_unregister(&pdev->dev,
+ 						thm->sensor[i]->tzd);
+@@ -530,7 +597,8 @@
+ 
+ static const struct of_device_id sprd_thermal_of_match[] = {
+ 	{ .compatible = "sprd,ums512-thermal", .data = &ums512_data },
+-	{ },
++	{ .compatible = "sprd,orca-thermal", .data = &orca_data },
++	{},
+ };
+ MODULE_DEVICE_TABLE(of, sprd_thermal_of_match);
+ 
+@@ -552,4 +620,4 @@
+ 
+ MODULE_AUTHOR("Freeman Liu <freeman.liu@unisoc.com>");
+ MODULE_DESCRIPTION("Spreadtrum thermal driver");
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -1404,6 +1404,15 @@
+ 	help
+ 	  This enables the driver for the Spreadtrum's serial.
+ 
++config SERIAL_SPRD_EX
++	bool "Spreadtrum UDX710 SBUF-assisted UART extension"
++	depends on SERIAL_SPRD=y && SPRD_SIPC_V2 && OF && COMMON_CLK && EXPERT
++	help
++	  Support the PM_SYS-assisted UART port on Spreadtrum UDX710 using
++	  SBUF notifications and shared PIO helpers. The port uses the same
++	  serial core driver as the AP UARTs. The firmware session stays active
++	  across TTY closes and requires a built-in driver.
++
+ config SERIAL_SPRD_CONSOLE
+ 	bool "Spreadtrum UART console support"
+ 	depends on SERIAL_SPRD=y
+diff --git a/drivers/tty/serial/sprd_serial.c b/drivers/tty/serial/sprd_serial.c
+--- a/drivers/tty/serial/sprd_serial.c
++++ b/drivers/tty/serial/sprd_serial.c
+@@ -15,98 +15,18 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ #include <linux/serial_core.h>
+ #include <linux/serial.h>
+ #include <linux/slab.h>
+ #include <linux/tty.h>
+ #include <linux/tty_flip.h>
+ 
++#include "sprd_serial_common.h"
++
+ /* device name */
+ #define UART_NR_MAX		8
+ #define SPRD_TTY_NAME		"ttyS"
+-#define SPRD_FIFO_SIZE		128
+-#define SPRD_DEF_RATE		26000000
+-#define SPRD_BAUD_IO_LIMIT	3000000
+-#define SPRD_TIMEOUT		256000
+-
+-/* the offset of serial registers and BITs for them */
+-/* data registers */
+-#define SPRD_TXD		0x0000
+-#define SPRD_RXD		0x0004
+-
+-/* line status register and its BITs  */
+-#define SPRD_LSR		0x0008
+-#define SPRD_LSR_OE		BIT(4)
+-#define SPRD_LSR_FE		BIT(3)
+-#define SPRD_LSR_PE		BIT(2)
+-#define SPRD_LSR_BI		BIT(7)
+-#define SPRD_LSR_TX_OVER	BIT(15)
+-
+-/* data number in TX and RX fifo */
+-#define SPRD_STS1		0x000C
+-#define SPRD_RX_FIFO_CNT_MASK	GENMASK(7, 0)
+-#define SPRD_TX_FIFO_CNT_MASK	GENMASK(15, 8)
+-
+-/* interrupt enable register and its BITs */
+-#define SPRD_IEN		0x0010
+-#define SPRD_IEN_RX_FULL	BIT(0)
+-#define SPRD_IEN_TX_EMPTY	BIT(1)
+-#define SPRD_IEN_BREAK_DETECT	BIT(7)
+-#define SPRD_IEN_TIMEOUT	BIT(13)
+-#define SPRD_IEN_DATA_TIMEOUT	BIT(17)
+-
+-/* interrupt clear register */
+-#define SPRD_ICLR		0x0014
+-#define SPRD_ICLR_TIMEOUT	BIT(13)
+-#define SPRD_ICLR_DATA_TIMEOUT	BIT(17)
+-
+-/* line control register */
+-#define SPRD_LCR		0x0018
+-#define SPRD_LCR_STOP_1BIT	0x10
+-#define SPRD_LCR_STOP_2BIT	0x30
+-#define SPRD_LCR_DATA_LEN	(BIT(2) | BIT(3))
+-#define SPRD_LCR_DATA_LEN5	0x0
+-#define SPRD_LCR_DATA_LEN6	0x4
+-#define SPRD_LCR_DATA_LEN7	0x8
+-#define SPRD_LCR_DATA_LEN8	0xc
+-#define SPRD_LCR_PARITY		(BIT(0) | BIT(1))
+-#define SPRD_LCR_PARITY_EN	0x2
+-#define SPRD_LCR_EVEN_PAR	0x0
+-#define SPRD_LCR_ODD_PAR	0x1
+-
+-/* control register 1 */
+-#define SPRD_CTL1		0x001C
+-#define SPRD_DMA_EN		BIT(15)
+-#define SPRD_LOOPBACK_EN	BIT(14)
+-#define RX_HW_FLOW_CTL_THLD	BIT(6)
+-#define RX_HW_FLOW_CTL_EN	BIT(7)
+-#define TX_HW_FLOW_CTL_EN	BIT(8)
+-#define RX_TOUT_THLD_DEF	0x3E00
+-#define RX_HFC_THLD_DEF		0x40
+-
+-/* fifo threshold register */
+-#define SPRD_CTL2		0x0020
+-#define THLD_TX_EMPTY		0x40
+-#define THLD_TX_EMPTY_SHIFT	8
+-#define THLD_RX_FULL		0x40
+-#define THLD_RX_FULL_MASK	GENMASK(6, 0)
+-
+-/* config baud rate register */
+-#define SPRD_CLKD0		0x0024
+-#define SPRD_CLKD0_MASK		GENMASK(15, 0)
+-#define SPRD_CLKD1		0x0028
+-#define SPRD_CLKD1_MASK		GENMASK(20, 16)
+-#define SPRD_CLKD1_SHIFT	16
+-
+-/* interrupt mask status register */
+-#define SPRD_IMSR		0x002C
+-#define SPRD_IMSR_RX_FIFO_FULL	BIT(0)
+-#define SPRD_IMSR_TX_FIFO_EMPTY	BIT(1)
+-#define SPRD_IMSR_BREAK_DETECT	BIT(7)
+-#define SPRD_IMSR_TIMEOUT	BIT(13)
+-#define SPRD_IMSR_DATA_TIMEOUT	BIT(17)
+-#define SPRD_DEFAULT_SOURCE_CLK	26000000
+-
+ #define SPRD_RX_DMA_STEP	1
+ #define SPRD_RX_FIFO_FULL	1
+ #define SPRD_TX_FIFO_FULL	0x20
+@@ -139,7 +59,6 @@
+ };
+ 
+ static struct sprd_uart_port *sprd_port[UART_NR_MAX];
+-static int sprd_ports_num;
+ 
+ static int sprd_start_dma_rx(struct uart_port *port);
+ static int sprd_tx_dma_config(struct uart_port *port);
+@@ -156,18 +75,6 @@
+ 	.timeout_imsr = SPRD_IMSR_DATA_TIMEOUT,
+ };
+ 
+-static inline unsigned int serial_in(struct uart_port *port,
+-				     unsigned int offset)
+-{
+-	return readl_relaxed(port->membase + offset);
+-}
+-
+-static inline void serial_out(struct uart_port *port, unsigned int offset,
+-			      int value)
+-{
+-	writel_relaxed(value, port->membase + offset);
+-}
+-
+ static unsigned int sprd_tx_empty(struct uart_port *port)
+ {
+ 	if (serial_in(port, SPRD_STS1) & SPRD_TX_FIFO_CNT_MASK)
+@@ -516,6 +423,12 @@
+ 	struct sprd_uart_port *sp =
+ 		container_of(port, struct sprd_uart_port, port);
+ 
++	/* DMA is optional. A UART with no DMA description uses the existing PIO
++	 * path; missing channels on a described DMA configuration remain errors.
++	 */
++	if (!device_property_present(port->dev, "dmas"))
++		return;
++
+ 	sp->tx_dma.enable = true;
+ 	sp->rx_dma.enable = true;
+ 
+@@ -579,79 +492,22 @@
+ 	/* nothing to do */
+ }
+ 
+-static int handle_lsr_errors(struct uart_port *port,
+-			     u8 *flag,
+-			     unsigned int *lsr)
+-{
+-	int ret = 0;
+-
+-	/* statistics */
+-	if (*lsr & SPRD_LSR_BI) {
+-		*lsr &= ~(SPRD_LSR_FE | SPRD_LSR_PE);
+-		port->icount.brk++;
+-		ret = uart_handle_break(port);
+-		if (ret)
+-			return ret;
+-	} else if (*lsr & SPRD_LSR_PE)
+-		port->icount.parity++;
+-	else if (*lsr & SPRD_LSR_FE)
+-		port->icount.frame++;
+-	if (*lsr & SPRD_LSR_OE)
+-		port->icount.overrun++;
+-
+-	/* mask off conditions which should be ignored */
+-	*lsr &= port->read_status_mask;
+-	if (*lsr & SPRD_LSR_BI)
+-		*flag = TTY_BREAK;
+-	else if (*lsr & SPRD_LSR_PE)
+-		*flag = TTY_PARITY;
+-	else if (*lsr & SPRD_LSR_FE)
+-		*flag = TTY_FRAME;
+-
+-	return ret;
+-}
+-
+ static inline void sprd_rx(struct uart_port *port)
+ {
+ 	struct sprd_uart_port *sp = container_of(port, struct sprd_uart_port,
+ 						 port);
+-	struct tty_port *tty = &port->state->port;
+-	unsigned int lsr, max_count = SPRD_TIMEOUT;
+-	u8 ch, flag;
+ 
+ 	if (sp->rx_dma.enable) {
+ 		sprd_uart_dma_irq(port);
+ 		return;
+ 	}
+ 
+-	while ((serial_in(port, SPRD_STS1) & SPRD_RX_FIFO_CNT_MASK) &&
+-	       max_count--) {
+-		lsr = serial_in(port, SPRD_LSR);
+-		ch = serial_in(port, SPRD_RXD);
+-		flag = TTY_NORMAL;
+-		port->icount.rx++;
+-
+-		if (lsr & (SPRD_LSR_BI | SPRD_LSR_PE |
+-			   SPRD_LSR_FE | SPRD_LSR_OE))
+-			if (handle_lsr_errors(port, &flag, &lsr))
+-				continue;
+-		if (uart_handle_sysrq_char(port, ch))
+-			continue;
+-
+-		uart_insert_char(port, lsr, SPRD_LSR_OE, ch, flag);
+-	}
+-
+-	tty_flip_buffer_push(tty);
++	sprd_rx_pio(port);
+ }
+ 
+ static inline void sprd_tx(struct uart_port *port)
+ {
+-	u8 ch;
+-
+-	uart_port_tx_limited(port, ch, THLD_TX_EMPTY,
+-		true,
+-		serial_out(port, SPRD_TXD, ch),
+-		({}));
++	sprd_tx_pio(port, THLD_TX_EMPTY, 0);
+ }
+ 
+ /* this handles the interrupt from one port */
+@@ -767,104 +623,6 @@
+ 	devm_free_irq(port->dev, port->irq, port);
+ }
+ 
+-static void sprd_set_termios(struct uart_port *port, struct ktermios *termios,
+-		             const struct ktermios *old)
+-{
+-	unsigned int baud, quot;
+-	unsigned int lcr = 0, fc;
+-	unsigned long flags;
+-
+-	/* ask the core to calculate the divisor for us */
+-	baud = uart_get_baud_rate(port, termios, old, 0, SPRD_BAUD_IO_LIMIT);
+-
+-	quot = port->uartclk / baud;
+-
+-	/* set data length */
+-	switch (termios->c_cflag & CSIZE) {
+-	case CS5:
+-		lcr |= SPRD_LCR_DATA_LEN5;
+-		break;
+-	case CS6:
+-		lcr |= SPRD_LCR_DATA_LEN6;
+-		break;
+-	case CS7:
+-		lcr |= SPRD_LCR_DATA_LEN7;
+-		break;
+-	case CS8:
+-	default:
+-		lcr |= SPRD_LCR_DATA_LEN8;
+-		break;
+-	}
+-
+-	/* calculate stop bits */
+-	lcr &= ~(SPRD_LCR_STOP_1BIT | SPRD_LCR_STOP_2BIT);
+-	if (termios->c_cflag & CSTOPB)
+-		lcr |= SPRD_LCR_STOP_2BIT;
+-	else
+-		lcr |= SPRD_LCR_STOP_1BIT;
+-
+-	/* calculate parity */
+-	lcr &= ~SPRD_LCR_PARITY;
+-	termios->c_cflag &= ~CMSPAR;	/* no support mark/space */
+-	if (termios->c_cflag & PARENB) {
+-		lcr |= SPRD_LCR_PARITY_EN;
+-		if (termios->c_cflag & PARODD)
+-			lcr |= SPRD_LCR_ODD_PAR;
+-		else
+-			lcr |= SPRD_LCR_EVEN_PAR;
+-	}
+-
+-	uart_port_lock_irqsave(port, &flags);
+-
+-	/* update the per-port timeout */
+-	uart_update_timeout(port, termios->c_cflag, baud);
+-
+-	port->read_status_mask = SPRD_LSR_OE;
+-	if (termios->c_iflag & INPCK)
+-		port->read_status_mask |= SPRD_LSR_FE | SPRD_LSR_PE;
+-	if (termios->c_iflag & (IGNBRK | BRKINT | PARMRK))
+-		port->read_status_mask |= SPRD_LSR_BI;
+-
+-	/* characters to ignore */
+-	port->ignore_status_mask = 0;
+-	if (termios->c_iflag & IGNPAR)
+-		port->ignore_status_mask |= SPRD_LSR_PE | SPRD_LSR_FE;
+-	if (termios->c_iflag & IGNBRK) {
+-		port->ignore_status_mask |= SPRD_LSR_BI;
+-		/*
+-		 * If we're ignoring parity and break indicators,
+-		 * ignore overruns too (for real raw support).
+-		 */
+-		if (termios->c_iflag & IGNPAR)
+-			port->ignore_status_mask |= SPRD_LSR_OE;
+-	}
+-
+-	/* flow control */
+-	fc = serial_in(port, SPRD_CTL1);
+-	fc &= ~(RX_HW_FLOW_CTL_THLD | RX_HW_FLOW_CTL_EN | TX_HW_FLOW_CTL_EN);
+-	if (termios->c_cflag & CRTSCTS) {
+-		fc |= RX_HW_FLOW_CTL_THLD;
+-		fc |= RX_HW_FLOW_CTL_EN;
+-		fc |= TX_HW_FLOW_CTL_EN;
+-	}
+-
+-	/* clock divider bit0~bit15 */
+-	serial_out(port, SPRD_CLKD0, quot & SPRD_CLKD0_MASK);
+-
+-	/* clock divider bit16~bit20 */
+-	serial_out(port, SPRD_CLKD1,
+-		   (quot & SPRD_CLKD1_MASK) >> SPRD_CLKD1_SHIFT);
+-	serial_out(port, SPRD_LCR, lcr);
+-	fc |= RX_TOUT_THLD_DEF | RX_HFC_THLD_DEF;
+-	serial_out(port, SPRD_CTL1, fc);
+-
+-	uart_port_unlock_irqrestore(port, flags);
+-
+-	/* Don't rewrite B0 */
+-	if (tty_termios_baud_rate(termios))
+-		tty_termios_encode_baud_rate(termios, baud, baud);
+-}
+-
+ static const char *sprd_type(struct uart_port *port)
+ {
+ 	return "SPX";
+@@ -1032,7 +790,6 @@
+ 				parity, bits, flow);
+ }
+ 
+-static struct uart_driver sprd_uart_driver;
+ static struct console sprd_console = {
+ 	.name = SPRD_TTY_NAME,
+ 	.write = sprd_console_write,
+@@ -1087,7 +844,7 @@
+ #define SPRD_CONSOLE		NULL
+ #endif
+ 
+-static struct uart_driver sprd_uart_driver = {
++struct uart_driver sprd_uart_driver = {
+ 	.owner = THIS_MODULE,
+ 	.driver_name = "sprd_serial",
+ 	.dev_name = SPRD_TTY_NAME,
+@@ -1105,11 +862,8 @@
+ 		uart_remove_one_port(&sprd_uart_driver, &sup->port);
+ 		sprd_port[sup->port.line] = NULL;
+ 		sprd_rx_free_buf(sup);
+-		sprd_ports_num--;
+ 	}
+ 
+-	if (!sprd_ports_num)
+-		uart_unregister_driver(&sprd_uart_driver);
+ }
+ 
+ static bool sprd_uart_is_console(struct uart_port *uport)
+@@ -1230,15 +984,6 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (!sprd_ports_num) {
+-		ret = uart_register_driver(&sprd_uart_driver);
+-		if (ret < 0) {
+-			pr_err("Failed to register SPRD-UART driver\n");
+-			goto free_rx_buf;
+-		}
+-	}
+-
+-	sprd_ports_num++;
+ 	sprd_port[index] = sport;
+ 
+ 	ret = uart_add_one_port(&sprd_uart_driver, up);
+@@ -1251,9 +996,6 @@
+ 
+ clean_port:
+ 	sprd_port[index] = NULL;
+-	if (--sprd_ports_num == 0)
+-		uart_unregister_driver(&sprd_uart_driver);
+-free_rx_buf:
+ 	sprd_rx_free_buf(sport);
+ 	return ret;
+ }
+@@ -1297,7 +1039,36 @@
+ 	},
+ };
+ 
+-module_platform_driver(sprd_platform_driver);
++static int __init sprd_serial_init(void)
++{
++	int ret;
++
++	ret = uart_register_driver(&sprd_uart_driver);
++	if (ret)
++		return ret;
++	ret = platform_driver_register(&sprd_platform_driver);
++	if (ret)
++		goto unregister_uart;
++	ret = sprd_serial_ex_register();
++	if (ret)
++		goto unregister_platform;
++	return 0;
++
++unregister_platform:
++	platform_driver_unregister(&sprd_platform_driver);
++unregister_uart:
++	uart_unregister_driver(&sprd_uart_driver);
++	return ret;
++}
++module_init(sprd_serial_init);
++
++/* SERIAL_SPRD_EX requires SERIAL_SPRD=y: its firmware session cannot unbind. */
++static void __exit sprd_serial_exit(void)
++{
++	platform_driver_unregister(&sprd_platform_driver);
++	uart_unregister_driver(&sprd_uart_driver);
++}
++module_exit(sprd_serial_exit);
+ 
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Spreadtrum SoC serial driver series");
+diff --git a/drivers/tty/serial/sprd_serial_common.h b/drivers/tty/serial/sprd_serial_common.h
+--- a/drivers/tty/serial/sprd_serial_common.h
++++ b/drivers/tty/serial/sprd_serial_common.h
+@@ -0,0 +1,306 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (C) 2012-2015 Spreadtrum Communications Inc.
++ *
++ * Shared register, termios and PIO RX helpers for Spreadtrum UARTs.
++ * These helpers contain no IRQ, DMA, clock or firmware notification policy.
++ * RX requires the caller's UART port lock and a live port->state.
++ */
++#ifndef _SPRD_SERIAL_COMMON_H
++#define _SPRD_SERIAL_COMMON_H
++
++#include <linux/bits.h>
++#include <linux/io.h>
++#include <linux/serial_core.h>
++#include <linux/tty.h>
++#include <linux/tty_flip.h>
++
++extern struct uart_driver sprd_uart_driver;
++
++#if IS_ENABLED(CONFIG_SERIAL_SPRD_EX)
++int sprd_serial_ex_register(void);
++#else
++static inline int sprd_serial_ex_register(void)
++{
++	return 0;
++}
++#endif
++
++#define SPRD_FIFO_SIZE 128
++#define SPRD_DEF_RATE 26000000
++#define SPRD_BAUD_IO_LIMIT 3000000
++#define SPRD_TIMEOUT 256000
++
++/* the offset of serial registers and BITs for them */
++/* data registers */
++#define SPRD_TXD 0x0000
++#define SPRD_RXD 0x0004
++
++/* line status register and its BITs  */
++#define SPRD_LSR 0x0008
++#define SPRD_LSR_OE BIT(4)
++#define SPRD_LSR_FE BIT(3)
++#define SPRD_LSR_PE BIT(2)
++#define SPRD_LSR_BI BIT(7)
++#define SPRD_LSR_TX_OVER BIT(15)
++
++/* data number in TX and RX fifo */
++#define SPRD_STS1 0x000C
++#define SPRD_RX_FIFO_CNT_MASK GENMASK(7, 0)
++#define SPRD_TX_FIFO_CNT_MASK GENMASK(15, 8)
++
++/* interrupt enable register and its BITs */
++#define SPRD_IEN 0x0010
++#define SPRD_IEN_RX_FULL BIT(0)
++#define SPRD_IEN_TX_EMPTY BIT(1)
++#define SPRD_IEN_BREAK_DETECT BIT(7)
++#define SPRD_IEN_TIMEOUT BIT(13)
++#define SPRD_IEN_DATA_TIMEOUT BIT(17)
++
++/* interrupt clear register */
++#define SPRD_ICLR 0x0014
++#define SPRD_ICLR_TIMEOUT BIT(13)
++#define SPRD_ICLR_DATA_TIMEOUT BIT(17)
++
++/* line control register */
++#define SPRD_LCR 0x0018
++#define SPRD_LCR_STOP_1BIT 0x10
++#define SPRD_LCR_STOP_2BIT 0x30
++#define SPRD_LCR_DATA_LEN (BIT(2) | BIT(3))
++#define SPRD_LCR_DATA_LEN5 0x0
++#define SPRD_LCR_DATA_LEN6 0x4
++#define SPRD_LCR_DATA_LEN7 0x8
++#define SPRD_LCR_DATA_LEN8 0xc
++#define SPRD_LCR_PARITY (BIT(0) | BIT(1))
++#define SPRD_LCR_PARITY_EN 0x2
++#define SPRD_LCR_EVEN_PAR 0x0
++#define SPRD_LCR_ODD_PAR 0x1
++
++/* control register 1 */
++#define SPRD_CTL1 0x001C
++#define SPRD_DMA_EN BIT(15)
++#define SPRD_LOOPBACK_EN BIT(14)
++#define RX_HW_FLOW_CTL_THLD BIT(6)
++#define RX_HW_FLOW_CTL_EN BIT(7)
++#define TX_HW_FLOW_CTL_EN BIT(8)
++#define RX_TOUT_THLD_DEF 0x3E00
++#define RX_HFC_THLD_DEF 0x40
++
++/* fifo threshold register */
++#define SPRD_CTL2 0x0020
++#define THLD_TX_EMPTY 0x40
++#define THLD_TX_EMPTY_SHIFT 8
++#define THLD_RX_FULL 0x40
++#define THLD_RX_FULL_MASK GENMASK(6, 0)
++
++/* config baud rate register */
++#define SPRD_CLKD0 0x0024
++#define SPRD_CLKD0_MASK GENMASK(15, 0)
++#define SPRD_CLKD1 0x0028
++#define SPRD_CLKD1_MASK GENMASK(20, 16)
++#define SPRD_CLKD1_SHIFT 16
++
++/* interrupt mask status register */
++#define SPRD_IMSR 0x002C
++#define SPRD_IMSR_RX_FIFO_FULL BIT(0)
++#define SPRD_IMSR_TX_FIFO_EMPTY BIT(1)
++#define SPRD_IMSR_BREAK_DETECT BIT(7)
++#define SPRD_IMSR_TIMEOUT BIT(13)
++#define SPRD_IMSR_DATA_TIMEOUT BIT(17)
++#define SPRD_DEFAULT_SOURCE_CLK 26000000
++
++static inline unsigned int serial_in(struct uart_port *port,
++				     unsigned int offset)
++{
++	return readl_relaxed(port->membase + offset);
++}
++
++static inline void serial_out(struct uart_port *port, unsigned int offset,
++			      int value)
++{
++	writel_relaxed(value, port->membase + offset);
++}
++
++static inline int handle_lsr_errors(struct uart_port *port, u8 *flag,
++				    unsigned int *lsr)
++{
++	int ret = 0;
++
++	/* statistics */
++	if (*lsr & SPRD_LSR_BI) {
++		*lsr &= ~(SPRD_LSR_FE | SPRD_LSR_PE);
++		port->icount.brk++;
++		ret = uart_handle_break(port);
++		if (ret)
++			return ret;
++	} else if (*lsr & SPRD_LSR_PE)
++		port->icount.parity++;
++	else if (*lsr & SPRD_LSR_FE)
++		port->icount.frame++;
++	if (*lsr & SPRD_LSR_OE)
++		port->icount.overrun++;
++
++	/* mask off conditions which should be ignored */
++	*lsr &= port->read_status_mask;
++	if (*lsr & SPRD_LSR_BI)
++		*flag = TTY_BREAK;
++	else if (*lsr & SPRD_LSR_PE)
++		*flag = TTY_PARITY;
++	else if (*lsr & SPRD_LSR_FE)
++		*flag = TTY_FRAME;
++
++	return ret;
++}
++
++static inline void sprd_rx_pio_budget(struct uart_port *port,
++				      unsigned int budget, bool deliver)
++{
++	struct tty_port *tty = &port->state->port;
++	unsigned int lsr, max_count = budget;
++	u8 ch, flag;
++
++	while ((serial_in(port, SPRD_STS1) & SPRD_RX_FIFO_CNT_MASK) &&
++	       max_count--) {
++		lsr = serial_in(port, SPRD_LSR);
++		ch = serial_in(port, SPRD_RXD);
++		flag = TTY_NORMAL;
++		port->icount.rx++;
++
++		if (lsr &
++		    (SPRD_LSR_BI | SPRD_LSR_PE | SPRD_LSR_FE | SPRD_LSR_OE))
++			if (handle_lsr_errors(port, &flag, &lsr))
++				continue;
++		if (uart_handle_sysrq_char(port, ch))
++			continue;
++
++		if (deliver)
++			uart_insert_char(port, lsr, SPRD_LSR_OE, ch, flag);
++	}
++
++	if (deliver)
++		tty_flip_buffer_push(tty);
++}
++
++static inline void sprd_rx_pio(struct uart_port *port)
++{
++	sprd_rx_pio_budget(port, SPRD_TIMEOUT, true);
++}
++
++/* Caller holds the port lock and has established space for count bytes.
++ * This helper does not poll hardware or define a UART-ex TX-ready policy.
++ * Return value excludes x_char, as documented by serial-core.
++ */
++static inline unsigned int sprd_tx_pio(struct uart_port *port,
++				       unsigned int count, unsigned int flags)
++{
++	u8 ch;
++
++	return uart_port_tx_limited_flags(port, ch, flags, count, true,
++					  serial_out(port, SPRD_TXD, ch), ({}));
++}
++
++static inline void sprd_rx_status_mask(struct uart_port *port,
++				       const struct ktermios *termios)
++{
++	port->read_status_mask = SPRD_LSR_OE;
++	if (termios->c_iflag & INPCK)
++		port->read_status_mask |= SPRD_LSR_FE | SPRD_LSR_PE;
++	if (termios->c_iflag & (IGNBRK | BRKINT | PARMRK))
++		port->read_status_mask |= SPRD_LSR_BI;
++
++	/* characters to ignore */
++	port->ignore_status_mask = 0;
++	if (termios->c_iflag & IGNPAR)
++		port->ignore_status_mask |= SPRD_LSR_PE | SPRD_LSR_FE;
++	if (termios->c_iflag & IGNBRK) {
++		port->ignore_status_mask |= SPRD_LSR_BI;
++		/*
++		 * If we're ignoring parity and break indicators,
++		 * ignore overruns too (for real raw support).
++		 */
++		if (termios->c_iflag & IGNPAR)
++			port->ignore_status_mask |= SPRD_LSR_OE;
++	}
++}
++
++static inline void sprd_set_termios(struct uart_port *port,
++				    struct ktermios *termios,
++				    const struct ktermios *old)
++{
++	unsigned int baud, quot;
++	unsigned int lcr = 0, fc;
++	unsigned long flags;
++
++	/* ask the core to calculate the divisor for us */
++	baud = uart_get_baud_rate(port, termios, old, 0, SPRD_BAUD_IO_LIMIT);
++
++	quot = port->uartclk / baud;
++
++	/* set data length */
++	switch (termios->c_cflag & CSIZE) {
++	case CS5:
++		lcr |= SPRD_LCR_DATA_LEN5;
++		break;
++	case CS6:
++		lcr |= SPRD_LCR_DATA_LEN6;
++		break;
++	case CS7:
++		lcr |= SPRD_LCR_DATA_LEN7;
++		break;
++	case CS8:
++	default:
++		lcr |= SPRD_LCR_DATA_LEN8;
++		break;
++	}
++
++	/* calculate stop bits */
++	lcr &= ~(SPRD_LCR_STOP_1BIT | SPRD_LCR_STOP_2BIT);
++	if (termios->c_cflag & CSTOPB)
++		lcr |= SPRD_LCR_STOP_2BIT;
++	else
++		lcr |= SPRD_LCR_STOP_1BIT;
++
++	/* calculate parity */
++	lcr &= ~SPRD_LCR_PARITY;
++	termios->c_cflag &= ~CMSPAR; /* no support mark/space */
++	if (termios->c_cflag & PARENB) {
++		lcr |= SPRD_LCR_PARITY_EN;
++		if (termios->c_cflag & PARODD)
++			lcr |= SPRD_LCR_ODD_PAR;
++		else
++			lcr |= SPRD_LCR_EVEN_PAR;
++	}
++
++	uart_port_lock_irqsave(port, &flags);
++
++	/* update the per-port timeout */
++	uart_update_timeout(port, termios->c_cflag, baud);
++
++	sprd_rx_status_mask(port, termios);
++	/* flow control */
++	fc = serial_in(port, SPRD_CTL1);
++	fc &= ~(RX_HW_FLOW_CTL_THLD | RX_HW_FLOW_CTL_EN | TX_HW_FLOW_CTL_EN);
++	if (termios->c_cflag & CRTSCTS) {
++		fc |= RX_HW_FLOW_CTL_THLD;
++		fc |= RX_HW_FLOW_CTL_EN;
++		fc |= TX_HW_FLOW_CTL_EN;
++	}
++
++	/* clock divider bit0~bit15 */
++	serial_out(port, SPRD_CLKD0, quot & SPRD_CLKD0_MASK);
++
++	/* clock divider bit16~bit20 */
++	serial_out(port, SPRD_CLKD1,
++		   (quot & SPRD_CLKD1_MASK) >> SPRD_CLKD1_SHIFT);
++	serial_out(port, SPRD_LCR, lcr);
++	fc |= RX_TOUT_THLD_DEF | RX_HFC_THLD_DEF;
++	serial_out(port, SPRD_CTL1, fc);
++
++	uart_port_unlock_irqrestore(port, flags);
++
++	/* Don't rewrite B0 */
++	if (tty_termios_baud_rate(termios))
++		tty_termios_encode_baud_rate(termios, baud, baud);
++}
++
++#endif /* _SPRD_SERIAL_COMMON_H */
+diff --git a/drivers/tty/serial/sprd_serial_ex.c b/drivers/tty/serial/sprd_serial_ex.c
+--- a/drivers/tty/serial/sprd_serial_ex.c
++++ b/drivers/tty/serial/sprd_serial_ex.c
+@@ -0,0 +1,806 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * UDX710 SP UART: AP owns the FIFO; PM_SYS proxies its receive interrupt.
++ * PM_SYS masks IRQ2, writes a 128-byte SBUF notice and waits for one byte
++ * from the AP before unmasking. Keep that session alive across TTY closes.
++ * This is a fixed 115200/8N1 board link, not the ordinary AP IRQ UART.
++ */
++#include <linux/clk.h>
++#include <linux/jiffies.h>
++#include <linux/io.h>
++#include <linux/ioport.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/serial_core.h>
++#include <linux/sipc.h>
++#include <linux/tty_flip.h>
++#include <linux/workqueue.h>
++
++#include "sprd_serial_common.h"
++struct clk;
++struct sprd_ex_clocks {
++	struct clk *enable;
++	struct clk *uart;
++	struct clk *source;
++};
++
++#define EX_OPEN_MS 5000
++
++/* Fixed original PM_SYS firmware protocol (nr_pmsys SHA256
++ * 2b4c03f7f991871699a2a2dbe3621cd3d34b520251d9736c59c82fce10ede6b7):
++ * UART IRQ2: mask IRQ, test IMSR & 0x2001, SBUF-write 128 bytes of 0x0f.
++ * SBUF READ callback: consume one AP byte, unmask IRQ2 (value ignored).
++ * AP owns RXD/TXD. Keep COMM/ring0 and clocks alive across tty open/close.
++ * Firmware has no READY-state rebind or UART quiesce command. New Linux
++ * boots require firmware OPEN/INIT; retained sessions cannot be recreated
++ * by assuming that an AP-only reboot reset the peer.
++ */
++
++#define EX_BASE 0x620e0000
++#define EX_LINE 1
++#define EX_EVENTS 1
++#define EX_NOTIFY_BYTES 128
++#define EX_RX_BUDGET 64
++#define EX_RX_IRQS 0x2081
++#define EX_RETRY 1 /* jiffy; scheduling policy, not a protocol timeout */
++
++enum ex_rx_phase { EX_NOTICE, EX_READ, EX_DRAIN, EX_ACK };
++
++struct ex_event {
++	u32 generation;
++	u32 status;
++	enum ex_rx_phase phase;
++};
++
++struct sprd_ex {
++	struct uart_port port;
++	struct sprd_ex_clocks clocks;
++	struct device *endpoint;
++	bool clocks_enabled, source_pinned, uart_pinned;
++	resource_size_t region_base, region_size;
++	bool region_claimed;
++	struct workqueue_struct *queue;
++	struct delayed_work work;
++	struct sbuf_uart_notifier *notifier;
++	struct sbuf_uart_backend *backend;
++	/* All state below is protected by port.lock. Worker alone advances phase. */
++	struct ex_event events[EX_EVENTS];
++	unsigned int head, count;
++	u32 generation;
++	u64 config_seq, applied_seq, notice_seq;
++	struct ktermios config;
++	bool accepting, armed, opened, notice_wait;
++	bool tx_requested, rx_enabled, rx_stopped, tx_empty;
++	int fault;
++};
++
++static struct sprd_ex *to_ex(struct uart_port *port)
++{
++	return container_of(port, struct sprd_ex, port);
++}
++
++/* Called with port.lock, including every enqueue/rearm and admission change. */
++static void ex_schedule(struct sprd_ex *ex, unsigned long delay)
++{
++	lockdep_assert_held(&ex->port.lock);
++	if (ex->armed)
++		mod_delayed_work(ex->queue, &ex->work, delay);
++}
++
++static void ex_fault(struct sprd_ex *ex, int error)
++{
++	lockdep_assert_held(&ex->port.lock);
++	if (!ex->fault)
++		ex->fault = error ?: -EIO;
++	ex->accepting = false;
++	ex->tx_requested = false;
++	ex->tx_empty = false;
++}
++
++/* No MMIO, lease, SBUF read/ACK or callback-side synchronization. */
++static void ex_notify(int event, u32 generation, void *data)
++{
++	struct sprd_ex *ex = data;
++	struct uart_port *port = &ex->port;
++	struct ex_event *ticket;
++	unsigned long flags;
++
++	uart_port_lock_irqsave(port, &flags);
++	if (!ex->accepting)
++		goto out;
++	if (generation != ex->generation) {
++		ex_fault(ex, -EPIPE);
++		goto schedule;
++	}
++	if (event == SBUF_UART_NOTIFY_STOP) {
++		ex_fault(ex, -ESHUTDOWN);
++		goto schedule;
++	}
++	if (event == SBUF_NOTIFY_READ) {
++		if (!++ex->notice_seq) {
++			ex_fault(ex, -EOVERFLOW);
++			goto schedule;
++		}
++		ex->notice_wait = false;
++		/* READ is a wakeup, not one packet. Register also emits READ when
++		 * the ring may be empty. Coalesce wakeups and drain until empty.
++		 */
++		if (!ex->count) {
++			ticket = &ex->events[ex->head];
++			*ticket = (struct ex_event){
++				.generation = generation,
++				.phase = EX_NOTICE,
++			};
++			ex->count = 1;
++		}
++	}
++	/* READY never impersonates READ; WRITE can expedite a pending ACK. */
++schedule:
++	ex_schedule(ex, 0);
++out:
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++static bool ex_live(struct sprd_ex *ex)
++{
++	lockdep_assert_held(&ex->port.lock);
++	return ex->armed && !ex->fault;
++}
++
++static void ex_pop(struct sprd_ex *ex)
++{
++	lockdep_assert_held(&ex->port.lock);
++	ex->head = (ex->head + 1) % EX_EVENTS;
++	ex->count--;
++}
++
++/* One FIFO batch / one notification read / one ACK at most per invocation.
++ * The worker owns a lease. Drop port.lock around all backend try-I/O.
++ */
++static int ex_rx_step(struct sprd_ex *ex)
++{
++	struct uart_port *port = &ex->port;
++	struct ex_event *ticket;
++	unsigned long flags;
++	u8 notice[EX_NOTIFY_BYTES];
++	enum ex_rx_phase phase;
++	u64 read_seq;
++	int ret;
++
++	uart_port_lock_irqsave(port, &flags);
++	if (!ex_live(ex) || !ex->count || ex->notice_wait ||
++	    ex->applied_seq != ex->config_seq) {
++		uart_port_unlock_irqrestore(port, flags);
++		return 0;
++	}
++	ticket = &ex->events[ex->head];
++	if (ticket->generation != ex->generation) {
++		uart_port_unlock_irqrestore(port, flags);
++		return -EPIPE;
++	}
++	if (ticket->phase == EX_NOTICE)
++		ticket->phase = EX_READ;
++	phase = ticket->phase;
++	read_seq = ex->notice_seq;
++	if (phase == EX_DRAIN) {
++		/* CREAD/stop_rx suppress delivery, not protocol FIFO consumption. */
++		sprd_rx_pio_budget(port, EX_RX_BUDGET,
++				   ex->opened && ex->rx_enabled &&
++					   !ex->rx_stopped);
++		if (!(serial_in(port, SPRD_STS1) & SPRD_RX_FIFO_CNT_MASK))
++			ticket->phase = EX_ACK;
++		uart_port_unlock_irqrestore(port, flags);
++		return 0;
++	}
++	uart_port_unlock_irqrestore(port, flags);
++
++	if (phase == EX_READ) {
++		ret = sbuf_uart_try_read(ex->notifier, ex->generation, notice,
++					 sizeof(notice));
++		if (ret == -EBUSY || ret == -EAGAIN)
++			return 0;
++		uart_port_lock_irqsave(port, &flags);
++		if (ret == -ENODATA) {
++			ticket->phase = EX_NOTICE;
++			/* Do not discard a wakeup that raced this empty observation. */
++			if (read_seq == ex->notice_seq)
++				ex_pop(ex);
++			ret = 0;
++		} else if (ret > 0) {
++			/* Only a real firmware notice means PM_SYS has masked IRQ2.
++			 * Clearing ICLR on an empty/coalesced READ wakeup can erase a
++			 * new timeout before PM_SYS observes it, stranding RX tail bytes.
++			 */
++			ticket->status |= serial_in(port, SPRD_IMSR);
++			serial_out(port, SPRD_ICLR, ~0U);
++			/* The notice is metadata. Never put it in the TTY buffer. */
++			ticket->phase = EX_DRAIN;
++			ret = 0;
++		} else if (!ret) {
++			ret = -EPROTO;
++		}
++		uart_port_unlock_irqrestore(port, flags);
++		return ret;
++	}
++
++	ret = sbuf_uart_try_ack(ex->notifier, ex->generation);
++	if (ret == -EBUSY || ret == -EAGAIN)
++		return 0;
++	if (ret != 1)
++		return ret < 0 ? ret : -EPROTO;
++	uart_port_lock_irqsave(port, &flags);
++	/* The ACK unmasks PM_SYS IRQ2. A new notice may already be in the
++	 * ring, with its wakeup coalesced into this work item. Try read again;
++	 * only a successful read can advance to another ACK.
++	 */
++	ticket->phase = EX_NOTICE;
++	ticket->status = 0;
++	uart_port_unlock_irqrestore(port, flags);
++	return 0;
++}
++
++/* The same PM_SYS UART implementation computes space as 128 - STS1[15:8].
++ * Cap each batch at 64; do not impose a one-byte-per-jiffy baud-rate limit.
++ */
++static void ex_tx_step(struct sprd_ex *ex)
++{
++	struct uart_port *port = &ex->port;
++	unsigned long flags;
++	u32 status, space;
++
++	uart_port_lock_irqsave(port, &flags);
++	if (!ex_live(ex) || ex->applied_seq != ex->config_seq)
++		goto out;
++	status = (serial_in(port, SPRD_STS1) & SPRD_TX_FIFO_CNT_MASK) >> 8;
++	space = status < SPRD_FIFO_SIZE ? SPRD_FIFO_SIZE - status : 0;
++	if (ex->opened && ex->tx_requested && space) {
++		sprd_tx_pio(port, min_t(u32, space, 64), UART_TX_NOSTOP);
++		ex->tx_empty = false;
++		if (!port->x_char &&
++		    kfifo_is_empty(&port->state->port.xmit_fifo))
++			ex->tx_requested = false;
++	}
++	/* Cached for tx_empty(), which cannot obtain a process-context lease. */
++	ex->tx_empty = !(serial_in(port, SPRD_STS1) & SPRD_TX_FIFO_CNT_MASK);
++out:
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++static void ex_report_fault(struct sprd_ex *ex)
++{
++	struct tty_struct *tty;
++
++	if (!ex->port.state || !READ_ONCE(ex->opened))
++		return;
++	tty = tty_port_tty_get(&ex->port.state->port);
++
++	if (tty) {
++		set_bit(TTY_IO_ERROR, &tty->flags);
++		wake_up_interruptible(&tty->read_wait);
++		wake_up_interruptible(&tty->write_wait);
++		tty_kref_put(tty);
++	}
++}
++
++static void ex_work(struct work_struct *work)
++{
++	struct sprd_ex *ex =
++		container_of(to_delayed_work(work), struct sprd_ex, work);
++	struct uart_port *port = &ex->port;
++	unsigned long flags;
++	bool again;
++	int ret, step;
++
++	uart_port_lock_irqsave(port, &flags);
++	if (!ex_live(ex) || !port->state) {
++		ret = ex->fault;
++		uart_port_unlock_irqrestore(port, flags);
++		if (ret)
++			ex_report_fault(ex);
++		return;
++	}
++	if (ex->applied_seq != ex->config_seq) {
++		sprd_rx_status_mask(port, &ex->config);
++		ex->rx_enabled = ex->config.c_cflag & CREAD;
++		ex->applied_seq = ex->config_seq;
++	}
++	uart_port_unlock_irqrestore(port, flags);
++
++	ret = sbuf_uart_lease_try_begin(ex->notifier, ex->generation);
++	if (ret == -EAGAIN || ret == -EBUSY)
++		goto retry;
++	if (ret)
++		goto fail;
++	/* Complete notice/read, up to two FIFO64 drains, and ACK in one work
++	 * dispatch. Sleeping a jiffy between every phase needlessly approaches
++	 * the 128-byte RX FIFO limit at 115200 baud.
++	 */
++	for (step = 0; step < 4; step++) {
++		ret = ex_rx_step(ex);
++		if (ret)
++			break;
++	}
++	if (!ret)
++		ex_tx_step(ex);
++	if (sbuf_uart_lease_end(ex->notifier) && !ret)
++		ret = -EIO;
++	if (ret)
++		goto fail;
++	uart_port_lock_irqsave(port, &flags);
++	again = ex_live(ex) &&
++		((ex->count && !ex->notice_wait) || ex->tx_requested ||
++		 !ex->tx_empty || ex->applied_seq != ex->config_seq);
++	if (again)
++		ex_schedule(ex, EX_RETRY);
++	uart_port_unlock_irqrestore(port, flags);
++	return;
++retry:
++	uart_port_lock_irqsave(port, &flags);
++	if (ex_live(ex))
++		ex_schedule(ex, EX_RETRY);
++	uart_port_unlock_irqrestore(port, flags);
++	return;
++fail:
++	uart_port_lock_irqsave(port, &flags);
++	ex_fault(ex, ret);
++	uart_port_unlock_irqrestore(port, flags);
++	dev_err_ratelimited(port->dev, "PM_SYS UART session failed: %d\n", ret);
++	ex_report_fault(ex);
++}
++
++/* Atomically callable serial-core methods only touch local state. */
++static unsigned int ex_tx_empty(struct uart_port *port)
++{
++	return READ_ONCE(to_ex(port)->tx_empty) ? TIOCSER_TEMT : 0;
++}
++
++static unsigned int ex_get_mctrl(struct uart_port *port)
++{
++	return TIOCM_CTS | TIOCM_DSR | TIOCM_CAR;
++}
++
++static void ex_set_mctrl(struct uart_port *port, unsigned int mctrl)
++{
++}
++static void ex_break_ctl(struct uart_port *port, int state)
++{
++}
++
++static void ex_start_tx(struct uart_port *port)
++{
++	struct sprd_ex *ex = to_ex(port);
++
++	lockdep_assert_held(&port->lock);
++	if (ex_live(ex) && ex->opened) {
++		ex->tx_requested = true;
++		ex->tx_empty = false;
++		ex_schedule(ex, 0);
++	}
++}
++
++static void ex_stop_tx(struct uart_port *port)
++{
++	lockdep_assert_held(&port->lock);
++	to_ex(port)->tx_requested = false;
++}
++
++static void ex_stop_rx(struct uart_port *port)
++{
++	lockdep_assert_held(&port->lock);
++	to_ex(port)->rx_stopped = true;
++}
++
++static void ex_set_termios(struct uart_port *port, struct ktermios *new,
++			   const struct ktermios *old)
++{
++	struct sprd_ex *ex = to_ex(port);
++	unsigned long flags;
++
++	/* The evidenced MCU service uses 115200 8N1, with no flow control.
++	 * Restrict wire format: no unsynchronized remote baud/format transition.
++	 * Read/ignore-status policy may change, but data work waits for apply.
++	 * No lease/mutex or hardware here: serial-core forbids sleeping.
++	 */
++	new->c_cflag &= ~(CSIZE | CSTOPB | PARENB | PARODD | CMSPAR | CRTSCTS);
++	new->c_cflag |= CS8 | CLOCAL;
++	tty_termios_encode_baud_rate(new, 115200, 115200);
++	uart_port_lock_irqsave(port, &flags);
++	uart_update_timeout(port, new->c_cflag, 115200);
++	ex->config = *new;
++	if (!++ex->config_seq)
++		ex_fault(ex, -EOVERFLOW);
++	ex_schedule(ex, 0);
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++/* Serial-core's port mutex serializes startup/shutdown. All callbacks and
++ * worker rearm paths use port.lock. No worker needs the serial-core mutex.
++ */
++static int ex_detach_notifier(struct sprd_ex *ex)
++{
++	unsigned long flags;
++	int ret = 0;
++
++	uart_port_lock_irqsave(&ex->port, &flags);
++	ex->accepting = false;
++	ex->opened = false;
++	ex->armed = false;
++	ex->tx_requested = false;
++	ex->tx_empty = false;
++	uart_port_unlock_irqrestore(&ex->port, flags);
++	if (ex->notifier) {
++		sbuf_uart_cancel(ex->notifier);
++		/* Wait for admitted callbacks before joining work they could queue. */
++		ret = sbuf_uart_synchronize(ex->notifier);
++	}
++	cancel_delayed_work_sync(&ex->work);
++	if (!ret && ex->notifier) {
++		ret = sbuf_uart_unregister(ex->notifier);
++		if (!ret)
++			ex->notifier = NULL;
++	}
++	if (ret) {
++		uart_port_lock_irqsave(&ex->port, &flags);
++		ex_fault(ex, ret);
++		uart_port_unlock_irqrestore(&ex->port, flags);
++		/* Callbacks can still hold ex on an invariant failure. Never free it. */
++		dev_crit(ex->port.dev,
++			 "UART-ex teardown failed: %d; retaining resources\n",
++			 ret);
++	}
++	return ret;
++}
++
++static int ex_startup(struct uart_port *port)
++{
++	struct sprd_ex *ex = to_ex(port);
++	unsigned long flags;
++	int ret;
++
++	uart_port_lock_irqsave(port, &flags);
++	ret = ex->fault;
++	if (!ret) {
++		ex->opened = true;
++		ex->rx_stopped = false;
++		ex->armed = true;
++		ex_schedule(ex, 0);
++	}
++	uart_port_unlock_irqrestore(port, flags);
++	return ret;
++}
++
++static void ex_shutdown(struct uart_port *port)
++{
++	struct sprd_ex *ex = to_ex(port);
++	unsigned long flags;
++
++	/* Closing a TTY does not close the firmware's SBUF session. Continue
++	 * consuming notices and FIFO bytes, then ACK, without delivering data.
++	 */
++	uart_port_lock_irqsave(port, &flags);
++	ex->opened = false;
++	ex->tx_requested = false;
++	ex_schedule(ex, 0);
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++static const char *ex_type(struct uart_port *port)
++{
++	return "SPRD UART-ex";
++}
++static void ex_release_port(struct uart_port *port)
++{
++}
++static int ex_request_port(struct uart_port *port)
++{
++	return 0;
++}
++static void ex_config_port(struct uart_port *port, int flags)
++{
++	if (flags & UART_CONFIG_TYPE)
++		port->type = PORT_SPRD;
++}
++
++static int ex_verify_port(struct uart_port *port, struct serial_struct *ser)
++{
++	/* No TIOCSSERIAL resource/clock/FIFO/flag changes on this fixed profile. */
++	return -EOPNOTSUPP;
++}
++
++static const struct uart_ops ex_uart_ops = {
++	.tx_empty = ex_tx_empty,
++	.set_mctrl = ex_set_mctrl,
++	.get_mctrl = ex_get_mctrl,
++	.stop_tx = ex_stop_tx,
++	.start_tx = ex_start_tx,
++	.stop_rx = ex_stop_rx,
++	.break_ctl = ex_break_ctl,
++	.startup = ex_startup,
++	.shutdown = ex_shutdown,
++	.set_termios = ex_set_termios,
++	.type = ex_type,
++	.release_port = ex_release_port,
++	.request_port = ex_request_port,
++	.config_port = ex_config_port,
++	.verify_port = ex_verify_port,
++};
++
++/* PM_SYS has no SBUF rebind operation. Both the endpoint and this serial
++ * adapter are built-in, with manual unbind disabled, for a whole boot.
++ */
++static struct sprd_ex *ex_owner;
++
++static struct device *ex_get_endpoint(void)
++{
++	struct device_node *np;
++	struct platform_device *pdev;
++	u32 dst;
++
++	for_each_compatible_node(np, NULL, "sprd,sipc") {
++		if (!of_device_is_available(np) ||
++		    of_property_read_u32(np, "sprd,dst", &dst) ||
++		    dst != SIPC_ID_PM_SYS)
++			continue;
++		pdev = of_find_device_by_node(np);
++		of_node_put(np);
++		if (!pdev)
++			return ERR_PTR(-EPROBE_DEFER);
++		device_lock(&pdev->dev);
++		if (!device_is_bound(&pdev->dev) ||
++		    !dev_get_drvdata(&pdev->dev)) {
++			device_unlock(&pdev->dev);
++			put_device(&pdev->dev);
++			return ERR_PTR(-EPROBE_DEFER);
++		}
++		if (pdev->dev.driver->owner ||
++		    !pdev->dev.driver->suppress_bind_attrs) {
++			device_unlock(&pdev->dev);
++			put_device(&pdev->dev);
++			return ERR_PTR(-EOPNOTSUPP);
++		}
++		device_unlock(&pdev->dev);
++		return &pdev->dev;
++	}
++	return ERR_PTR(-ENODEV);
++}
++
++static void ex_free(struct sprd_ex *ex)
++{
++	if (ex->queue)
++		destroy_workqueue(ex->queue);
++	if (ex->clocks_enabled) {
++		clk_disable_unprepare(ex->clocks.enable);
++		clk_disable_unprepare(ex->clocks.uart);
++	}
++	if (ex->uart_pinned)
++		clk_rate_exclusive_put(ex->clocks.uart);
++	if (ex->source_pinned)
++		clk_rate_exclusive_put(ex->clocks.source);
++	if (!IS_ERR_OR_NULL(ex->clocks.enable))
++		clk_put(ex->clocks.enable);
++	if (!IS_ERR_OR_NULL(ex->clocks.uart))
++		clk_put(ex->clocks.uart);
++	if (!IS_ERR_OR_NULL(ex->clocks.source))
++		clk_put(ex->clocks.source);
++	if (ex->port.membase)
++		iounmap(ex->port.membase);
++	if (ex->region_claimed)
++		release_mem_region(ex->region_base, ex->region_size);
++	if (!IS_ERR_OR_NULL(ex->endpoint))
++		put_device(ex->endpoint);
++	put_device(ex->port.dev);
++	kfree(ex);
++}
++
++static int ex_enable_clocks(struct sprd_ex *ex)
++{
++	struct clk *parent;
++	int ret;
++
++	ex->clocks.enable = clk_get(ex->port.dev, "enable");
++	if (IS_ERR(ex->clocks.enable))
++		return PTR_ERR(ex->clocks.enable);
++	ex->clocks.uart = clk_get(ex->port.dev, "uart");
++	if (IS_ERR(ex->clocks.uart))
++		return PTR_ERR(ex->clocks.uart);
++	ex->clocks.source = clk_get(ex->port.dev, "source");
++	if (IS_ERR(ex->clocks.source))
++		return PTR_ERR(ex->clocks.source);
++	ret = clk_rate_exclusive_get(ex->clocks.source);
++	if (ret)
++		return ret;
++	ex->source_pinned = true;
++	ret = clk_rate_exclusive_get(ex->clocks.uart);
++	if (ret)
++		return ret;
++	ex->uart_pinned = true;
++	parent = clk_get_parent(ex->clocks.uart);
++	/* PM_SYS initialized this mux before registering its UART proxy. */
++	if (IS_ERR_OR_NULL(parent) ||
++	    !clk_is_match(parent, ex->clocks.source) ||
++	    clk_get_rate(ex->clocks.uart) != SPRD_DEF_RATE ||
++	    clk_get_rate(ex->clocks.source) != SPRD_DEF_RATE)
++		return -EINVAL;
++	ret = clk_prepare_enable(ex->clocks.uart);
++	if (ret)
++		return ret;
++	ret = clk_prepare_enable(ex->clocks.enable);
++	if (ret) {
++		clk_disable_unprepare(ex->clocks.uart);
++		return ret;
++	}
++	ex->clocks_enabled = true;
++	ex->port.uartclk = clk_get_rate(ex->clocks.uart);
++	return 0;
++}
++
++static int ex_probe(struct platform_device *pdev)
++{
++	struct resource *res;
++	struct sprd_ex *ex;
++	struct ktermios config = { .c_cflag = B115200 | CS8 | CREAD | CLOCAL };
++	unsigned long flags;
++	int ret;
++
++	if (ex_owner)
++		return -EBUSY;
++	ex = kzalloc_obj(*ex, GFP_KERNEL);
++	if (!ex)
++		return -ENOMEM;
++	ex->port.dev = get_device(&pdev->dev);
++	ex->endpoint = ex_get_endpoint();
++	if (IS_ERR(ex->endpoint)) {
++		ret = PTR_ERR(ex->endpoint);
++		goto free;
++	}
++	ex->port.line = EX_LINE;
++	ex->port.type = PORT_SPRD;
++	ex->port.iotype = UPIO_MEM;
++	ex->port.fifosize = SPRD_FIFO_SIZE;
++	ex->port.ops = &ex_uart_ops;
++	ex->port.flags = UPF_BOOT_AUTOCONF | UPF_FIXED_PORT | UPF_FIXED_TYPE;
++	spin_lock_init(&ex->port.lock);
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res || res->start != EX_BASE ||
++	    resource_size(res) < SPRD_IMSR + sizeof(u32)) {
++		ret = -EINVAL;
++		goto free;
++	}
++	ex->port.mapbase = ex->region_base = res->start;
++	ex->region_size = resource_size(res);
++	if (!request_mem_region(res->start, ex->region_size,
++				dev_name(&pdev->dev))) {
++		ret = -EBUSY;
++		goto free;
++	}
++	ex->region_claimed = true;
++	ex->port.membase = ioremap(res->start, ex->region_size);
++	if (!ex->port.membase) {
++		ret = -ENOMEM;
++		goto free;
++	}
++	ex->queue = alloc_ordered_workqueue("sprd-uart-ex", WQ_MEM_RECLAIM);
++	if (!ex->queue) {
++		ret = -ENOMEM;
++		goto free;
++	}
++	INIT_DELAYED_WORK(&ex->work, ex_work);
++	ret = sbuf_uart_backend_create(&ex->backend);
++	if (ret)
++		goto free;
++	/* From here PM_SYS may learn the ring address: keep its storage and
++	 * clock references even if negotiation fails. Never repeat OPEN in place.
++	 */
++	ex_owner = ex;
++	ret = sbuf_uart_backend_start(ex->backend,
++				      msecs_to_jiffies(EX_OPEN_MS));
++	if (!ret)
++		ret = sbuf_uart_backend_wait_ready(
++			ex->backend, msecs_to_jiffies(EX_OPEN_MS));
++	if (ret)
++		goto retained;
++	ret = sbuf_uart_backend_get_generation(ex->backend, &ex->generation);
++	if (ret)
++		goto retained;
++	/* Firmware initializes the UART clock before opening COMM. Wait for
++	 * that handshake before checking/pinning the functional clock parent.
++	 */
++	ret = ex_enable_clocks(ex);
++	if (ret)
++		goto retained;
++	ex->accepting = true;
++	ret = sbuf_uart_backend_register(ex->backend, ex_notify, ex,
++					 &ex->notifier);
++	if (ret)
++		goto retained;
++	/* No remote quiesce command exists. IEN masks this UART's interrupt
++	 * source while AP programs the fixed board link. PM_SYS only reads IMSR.
++	 */
++	serial_out(&ex->port, SPRD_IEN, 0);
++	serial_out(&ex->port, SPRD_CTL2, 0x4040);
++	serial_out(&ex->port, SPRD_ICLR, ~0U);
++	if (serial_in(&ex->port, SPRD_CTL1) &
++	    (SPRD_DMA_EN | SPRD_LOOPBACK_EN)) {
++		ret = -EOPNOTSUPP;
++		goto retained;
++	}
++	tty_termios_encode_baud_rate(&config, 115200, 115200);
++	sprd_set_termios(&ex->port, &config, NULL);
++	ex->config = config;
++	ex->config_seq = ex->applied_seq = 1;
++	ex->rx_enabled = true;
++	ex->tx_empty = true;
++	serial_out(&ex->port, SPRD_IEN, EX_RX_IRQS);
++	ret = uart_add_one_port(&sprd_uart_driver, &ex->port);
++	if (ret)
++		goto retained;
++	platform_set_drvdata(pdev, ex);
++	uart_port_lock_irqsave(&ex->port, &flags);
++	ex->armed = true;
++	ex_schedule(ex, 0);
++	uart_port_unlock_irqrestore(&ex->port, flags);
++	dev_info(&pdev->dev, "PM_SYS UART proxy ready at %u Hz, 115200 8N1\n",
++		 ex->port.uartclk);
++	return 0;
++retained:
++	if (ex->clocks_enabled)
++		serial_out(&ex->port, SPRD_IEN, 0);
++	ex_detach_notifier(ex);
++	sbuf_uart_backend_cancel(ex->backend);
++	sbuf_uart_backend_join(ex->backend, msecs_to_jiffies(EX_OPEN_MS));
++	return dev_err_probe(&pdev->dev, ret,
++			     "PM_SYS UART session failed; reboot to retry\n");
++free:
++	ex_free(ex);
++	return ret;
++}
++
++static void ex_system_shutdown(struct platform_device *pdev)
++{
++	struct sprd_ex *ex = platform_get_drvdata(pdev);
++
++	serial_out(&ex->port, SPRD_IEN, 0);
++	ex_detach_notifier(ex);
++	sbuf_uart_backend_cancel(ex->backend);
++}
++
++static int ex_suspend(struct device *dev)
++{
++	/* PM_SYS also owns suspend-time UART gating; retain the active proxy
++	 * until that firmware suspend handshake is integrated.
++	 */
++	return -EOPNOTSUPP;
++}
++
++static const struct dev_pm_ops ex_pm_ops = {
++	.suspend = ex_suspend,
++	.freeze = ex_suspend,
++	.poweroff = ex_suspend,
++};
++
++static const struct of_device_id ex_match[] = {
++	{ .compatible = "sprd,sc9836-uart-ex" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, ex_match);
++
++static struct platform_driver ex_platform_driver = {
++	.probe = ex_probe,
++	.shutdown = ex_system_shutdown,
++	.driver = {
++		.name = "sprd-serial-ex",
++		.suppress_bind_attrs = true,
++		.of_match_table = ex_match,
++		.pm = &ex_pm_ops,
++	},
++};
++
++int __init sprd_serial_ex_register(void)
++{
++	return platform_driver_register(&ex_platform_driver);
++}
++
++MODULE_DESCRIPTION("UDX710 PM_SYS interrupt-proxy UART");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+--- a/drivers/watchdog/Kconfig
++++ b/drivers/watchdog/Kconfig
+@@ -1132,6 +1132,16 @@
+ 	  Say Y here to include watchdog timer supported
+ 	  by Spreadtrum system.
+ 
++config SC27XX_WATCHDOG
++	tristate "Spreadtrum SC2730 PMIC watchdog"
++	depends on OF && MFD_SC27XX_PMIC
++	select WATCHDOG_CORE
++	help
++	  Support the 32 kHz watchdog in the SC2730 PMIC over its parent
++	  ADI regmap. Once started, this watchdog cannot be stopped.
++	  The hardware supports 1 through 131071 seconds, defaulting to 60.
++	  When built as a module this driver is called sc27xx_wdt.
++
+ config PM8916_WATCHDOG
+ 	tristate "Qualcomm PM8916 pmic watchdog"
+ 	depends on OF && MFD_SPMI_PMIC
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -96,6 +96,7 @@
+ obj-$(CONFIG_UNIPHIER_WATCHDOG) += uniphier_wdt.o
+ obj-$(CONFIG_RTD119X_WATCHDOG) += rtd119x_wdt.o
+ obj-$(CONFIG_SPRD_WATCHDOG) += sprd_wdt.o
++obj-$(CONFIG_SC27XX_WATCHDOG) += sc27xx_wdt.o
+ obj-$(CONFIG_PM8916_WATCHDOG) += pm8916_wdt.o
+ obj-$(CONFIG_ARM_SMC_WATCHDOG) += arm_smc_wdt.o
+ obj-$(CONFIG_GXP_WATCHDOG) += gxp-wdt.o
+diff --git a/drivers/watchdog/sc27xx_wdt.c b/drivers/watchdog/sc27xx_wdt.c
+--- a/drivers/watchdog/sc27xx_wdt.c
++++ b/drivers/watchdog/sc27xx_wdt.c
+@@ -0,0 +1,218 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* SC2730 PMIC watchdog, accessed through the parent ADI regmap. */
++#include <linux/bitops.h>
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/limits.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/watchdog.h>
++
++#define SC27XX_WDT_LOAD_LOW	0x00
++#define SC27XX_WDT_LOAD_HIGH	0x04
++#define SC27XX_WDT_CTRL		0x08
++#define SC27XX_WDT_RAW		0x10
++#define SC27XX_WDT_COUNT_LOW	0x18
++#define SC27XX_WDT_COUNT_HIGH	0x1c
++#define SC27XX_WDT_LOCK		0x20
++#define SC27XX_WDT_INT_EN	BIT(0)
++#define SC27XX_WDT_COUNT_EN	BIT(1)
++#define SC27XX_WDT_NEW_VERSION	BIT(2)
++#define SC27XX_WDT_RESET_EN	BIT(3)
++#define SC27XX_WDT_RESET_RAW	BIT(3)
++#define SC27XX_WDT_LOAD_BUSY	BIT(4)
++#define SC27XX_WDT_UNLOCK	0xe551
++#define SC27XX_WDT_RELOCK	0x1aae
++#define SC27XX_WDT_RATE		32768U
++#define SC2730_MODULE_EN		0x1808
++#define SC2730_RTC_CLK_EN	0x1810
++#define SC2730_WDT_GATE		BIT(2)
++
++struct sc27xx_wdt {
++	struct regmap *regmap;
++	unsigned int base;
++	struct watchdog_device wdd;
++};
++
++static int sc27xx_wdt_wait_load(struct sc27xx_wdt *wdt)
++{
++	unsigned int raw;
++
++	return regmap_read_poll_timeout(wdt->regmap, wdt->base + SC27XX_WDT_RAW,
++				       raw, !(raw & SC27XX_WDT_LOAD_BUSY), 10, 640);
++}
++
++static int sc27xx_wdt_load(struct sc27xx_wdt *wdt, unsigned int seconds)
++{
++	u32 ticks = seconds * SC27XX_WDT_RATE;
++	int ret, lock_ret;
++
++	ret = sc27xx_wdt_wait_load(wdt);
++	if (ret)
++		return ret;
++	ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOCK,
++			   SC27XX_WDT_UNLOCK);
++	if (ret)
++		return ret;
++	ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOAD_HIGH,
++			   ticks >> 16);
++	if (!ret)
++		ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOAD_LOW,
++				   ticks & 0xffff);
++	/* Relock even if an ADI write fails; do not replay a partial load. */
++	lock_ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOCK,
++				SC27XX_WDT_RELOCK);
++	if (ret || lock_ret)
++		return ret ? ret : lock_ret;
++	udelay(100);
++	return sc27xx_wdt_wait_load(wdt);
++}
++
++static int sc27xx_wdt_ping(struct watchdog_device *wdd)
++{
++	return sc27xx_wdt_load(watchdog_get_drvdata(wdd), wdd->timeout);
++}
++
++static int sc27xx_wdt_start(struct watchdog_device *wdd)
++{
++	struct sc27xx_wdt *wdt = watchdog_get_drvdata(wdd);
++	int ret, lock_ret;
++
++	ret = sc27xx_wdt_ping(wdd);
++	if (ret)
++		return ret;
++	ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOCK,
++			   SC27XX_WDT_UNLOCK);
++	if (ret)
++		return ret;
++	ret = regmap_update_bits(wdt->regmap, wdt->base + SC27XX_WDT_CTRL,
++				SC27XX_WDT_INT_EN | SC27XX_WDT_COUNT_EN |
++				SC27XX_WDT_NEW_VERSION | SC27XX_WDT_RESET_EN,
++				SC27XX_WDT_COUNT_EN | SC27XX_WDT_NEW_VERSION |
++				SC27XX_WDT_RESET_EN);
++	lock_ret = regmap_write(wdt->regmap, wdt->base + SC27XX_WDT_LOCK,
++				SC27XX_WDT_RELOCK);
++	return ret ? ret : lock_ret;
++}
++
++static int sc27xx_wdt_stop(struct watchdog_device *wdd)
++{
++	/* This PMIC watchdog is deliberately nowayout, including during shutdown. */
++	return -EBUSY;
++}
++
++static int sc27xx_wdt_set_timeout(struct watchdog_device *wdd, unsigned int timeout)
++{
++	int ret = sc27xx_wdt_load(watchdog_get_drvdata(wdd), timeout);
++
++	if (!ret)
++		wdd->timeout = timeout;
++	return ret;
++}
++
++static unsigned int sc27xx_wdt_get_timeleft(struct watchdog_device *wdd)
++{
++	struct sc27xx_wdt *wdt = watchdog_get_drvdata(wdd);
++	unsigned int high, low, again;
++	int ret;
++
++	/* ADI exposes two 16-bit halves; retry only an observed rollover. */
++	for (unsigned int i = 0; i < 4; i++) {
++		ret = regmap_read(wdt->regmap, wdt->base + SC27XX_WDT_COUNT_HIGH, &high);
++		if (ret)
++			return 0;
++		ret = regmap_read(wdt->regmap, wdt->base + SC27XX_WDT_COUNT_LOW, &low);
++		if (ret)
++			return 0;
++		ret = regmap_read(wdt->regmap, wdt->base + SC27XX_WDT_COUNT_HIGH, &again);
++		if (ret)
++			return 0;
++		if (high == again)
++			return ((high << 16) | (low & 0xffff)) / SC27XX_WDT_RATE;
++	}
++	return 0;
++}
++
++static const struct watchdog_info sc27xx_wdt_info = {
++	.identity = "SC2730 PMIC Watchdog",
++	.options = WDIOF_SETTIMEOUT | WDIOF_KEEPALIVEPING | WDIOF_CARDRESET,
++};
++
++static const struct watchdog_ops sc27xx_wdt_ops = {
++	.owner = THIS_MODULE,
++	.start = sc27xx_wdt_start,
++	.stop = sc27xx_wdt_stop,
++	.ping = sc27xx_wdt_ping,
++	.set_timeout = sc27xx_wdt_set_timeout,
++	.get_timeleft = sc27xx_wdt_get_timeleft,
++};
++
++static int sc27xx_wdt_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct sc27xx_wdt *wdt;
++	unsigned int control, raw;
++	int ret;
++
++	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
++	if (!wdt)
++		return -ENOMEM;
++	wdt->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!wdt->regmap)
++		return -ENODEV;
++	ret = of_property_read_u32(dev->of_node, "reg", &wdt->base);
++	if (ret)
++		return ret;
++	ret = regmap_update_bits(wdt->regmap, SC2730_MODULE_EN,
++				SC2730_WDT_GATE, SC2730_WDT_GATE);
++	if (ret)
++		return ret;
++	ret = regmap_update_bits(wdt->regmap, SC2730_RTC_CLK_EN,
++				SC2730_WDT_GATE, SC2730_WDT_GATE);
++	if (ret)
++		return ret;
++	ret = regmap_read(wdt->regmap, wdt->base + SC27XX_WDT_CTRL, &control);
++	if (ret)
++		return ret;
++	ret = regmap_read(wdt->regmap, wdt->base + SC27XX_WDT_RAW, &raw);
++	if (ret)
++		return ret;
++
++	wdt->wdd.info = &sc27xx_wdt_info;
++	wdt->wdd.ops = &sc27xx_wdt_ops;
++	wdt->wdd.parent = dev;
++	wdt->wdd.min_timeout = 1;
++	wdt->wdd.max_timeout = U32_MAX / SC27XX_WDT_RATE;
++	wdt->wdd.timeout = 60;
++	/* Firmware may already have consumed the reset latch; do not invent history. */
++	wdt->wdd.bootstatus = raw & SC27XX_WDT_RESET_RAW ? WDIOF_CARDRESET : 0;
++	watchdog_set_drvdata(&wdt->wdd, wdt);
++	watchdog_set_nowayout(&wdt->wdd, true);
++	ret = watchdog_init_timeout(&wdt->wdd, 0, dev);
++	if (ret)
++		return ret;
++	if ((control & (SC27XX_WDT_COUNT_EN | SC27XX_WDT_NEW_VERSION |
++			SC27XX_WDT_RESET_EN)) ==
++	    (SC27XX_WDT_COUNT_EN | SC27XX_WDT_NEW_VERSION | SC27XX_WDT_RESET_EN))
++		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
++	/* Standard bounded boot handling may ping inherited hardware until first open. */
++	return devm_watchdog_register_device(dev, &wdt->wdd);
++}
++
++static const struct of_device_id sc27xx_wdt_match[] = {
++	{ .compatible = "sprd,sc2730-wdt" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sc27xx_wdt_match);
++
++static struct platform_driver sc27xx_wdt_driver = {
++	.probe = sc27xx_wdt_probe,
++	.driver = {
++		.name = "sc27xx-wdt",
++		.of_match_table = sc27xx_wdt_match,
++	},
++};
++module_platform_driver(sc27xx_wdt_driver);
++MODULE_DESCRIPTION("SC2730 PMIC watchdog driver");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/sprd/sprd-mcdt.c b/sound/soc/sprd/sprd-mcdt.c
+--- a/sound/soc/sprd/sprd-mcdt.c
++++ b/sound/soc/sprd/sprd-mcdt.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
+ // Copyright (C) 2019 Spreadtrum Communications Inc.
+ 
++#include <linux/clk.h>
+ #include <linux/errno.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+@@ -107,6 +108,8 @@
+ 
+ struct sprd_mcdt_dev {
+ 	struct device *dev;
++	struct clk *clk;
++	u32 ap_offset;
+ 	void __iomem *base;
+ 	spinlock_t lock;
+ 	struct sprd_mcdt_chan chan[MCDT_CHANNEL_NUM];
+@@ -846,6 +849,8 @@
+ 
+ 	list_for_each_entry(temp, &sprd_mcdt_chan_list, list) {
+ 		if (temp->type == type && temp->id == channel) {
++			if (clk_prepare_enable(temp->mcdt->clk))
++				return NULL;
+ 			list_del_init(&temp->list);
+ 			break;
+ 		}
+@@ -877,6 +882,7 @@
+ 	}
+ 
+ 	list_add_tail(&chan->list, &sprd_mcdt_chan_list);
++	clk_disable_unprepare(chan->mcdt->clk);
+ }
+ EXPORT_SYMBOL_GPL(sprd_mcdt_free_chan);
+ 
+@@ -899,6 +905,7 @@
+ 				(i - MCDT_ADC_CHANNEL_NUM) * 4;
+ 		}
+ 
++		chan->fifo_phys -= mcdt->ap_offset;
+ 		chan->mcdt = mcdt;
+ 		INIT_LIST_HEAD(&chan->list);
+ 
+@@ -921,6 +928,11 @@
+ 	if (IS_ERR(mcdt->base))
+ 		return PTR_ERR(mcdt->base);
+ 
++	mcdt->clk = devm_clk_get_optional(&pdev->dev, NULL);
++	if (IS_ERR(mcdt->clk))
++		return dev_err_probe(&pdev->dev, PTR_ERR(mcdt->clk), "MCDT clock\n");
++	if (of_device_is_compatible(pdev->dev.of_node, "sprd,roc1-mcdt"))
++		of_property_read_u32(pdev->dev.of_node, "sprd,ap-addr-offset", &mcdt->ap_offset);
+ 	mcdt->dev = &pdev->dev;
+ 	spin_lock_init(&mcdt->lock);
+ 	platform_set_drvdata(pdev, mcdt);
+@@ -951,6 +963,7 @@
+ 
+ static const struct of_device_id sprd_mcdt_of_match[] = {
+ 	{ .compatible = "sprd,sc9860-mcdt", },
++	{ .compatible = "sprd,roc1-mcdt", },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, sprd_mcdt_of_match);

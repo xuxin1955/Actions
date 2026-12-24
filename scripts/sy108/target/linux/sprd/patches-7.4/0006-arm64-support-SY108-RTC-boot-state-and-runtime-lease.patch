@@ -1,0 +1,283 @@
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -82,6 +82,7 @@
+ 
+ obj-y					+= probes/
+ obj-y					+= head.o
++obj-$(CONFIG_ARCH_SPRD)			+= udx710-trial.o
+ always-$(KBUILD_BUILTIN)		+= vmlinux.lds
+ 
+ ifeq ($(CONFIG_DEBUG_EFI),y)
+diff --git a/arch/arm64/kernel/udx710-trial.c b/arch/arm64/kernel/udx710-trial.c
+--- a/arch/arm64/kernel/udx710-trial.c
++++ b/arch/arm64/kernel/udx710-trial.c
+@@ -0,0 +1,113 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* RTC checkpoints before the ADI SPI driver takes ownership. */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/printk.h>
++#include <linux/timekeeping.h>
++#include <linux/udx710-trial.h>
++
++#define ADI_BASE 0x63a00000u
++#define ADI_SLAVE 0x63a20000u
++
++static int __init trial_idle(void __iomem *base)
++{
++	for (unsigned int i = 0; i < 2000; i++)
++		if ((readl(base + 0x30) & (BIT(11) | BIT(10))) == BIT(10))
++			return 0;
++	return -ETIMEDOUT;
++}
++
++static int __init trial_read(void __iomem *base, unsigned int reg, u16 *value)
++{
++	int ret = trial_idle(base);
++	unsigned int address = ADI_SLAVE + reg;
++
++	if (ret)
++		return ret;
++	writel(address, base + 0x28);
++	for (unsigned int i = 0; i < 2000; i++) {
++		u32 raw = readl(base + 0x2c);
++
++		if (raw & BIT(31))
++			continue;
++		/* Orca R3 echoes the physical command address bits 16:2. */
++		if (((raw >> 16) & 0x7fff) != ((address & 0x1fffc) >> 2))
++			return -EIO;
++		*value = raw;
++		return 0;
++	}
++	return -ETIMEDOUT;
++}
++
++static int __init trial_write(void __iomem *base, unsigned int reg, u16 value)
++{
++	int ret = trial_idle(base);
++
++	if (ret)
++		return ret;
++	writel(value, base + ADI_SLAVE - ADI_BASE + reg);
++	return trial_idle(base);
++}
++
++static int __init trial_stage(void __iomem *base, u16 target)
++{
++	u64 start;
++	u16 value;
++	int ret;
++
++	ret = trial_write(base, 0x238, 0x80);
++	if (ret)
++		return ret;
++	ret = trial_write(base, 0x254, target);
++	if (ret)
++		return ret;
++	start = ktime_get_ns();
++	for (unsigned int i = 0; i < 50000; i++) {
++		ret = trial_read(base, 0x234, &value);
++		if (ret)
++			return ret;
++		if (value & 0x80) {
++			ret = trial_read(base, 0x250, &value);
++			if (ret)
++				return ret;
++			if (value != target)
++				return -EIO;
++			return trial_write(base, 0x238, 0x80);
++		}
++		if (ktime_get_ns() - start >= 200 * NSEC_PER_MSEC)
++			break;
++	}
++	return -ETIMEDOUT;
++}
++
++static int __init trial_checkpoint(unsigned int from, unsigned int to)
++{
++	void __iomem *base;
++	u16 stage;
++	int ret;
++
++	if (!of_property_read_bool(of_chosen, "udx,trial-rtc-stages"))
++		return 0;
++	base = ioremap(ADI_BASE, 0x23000);
++	if (!base)
++		return -ENOMEM;
++	ret = trial_read(base, 0x250, &stage);
++	if (!ret)
++		ret = stage == from ? trial_stage(base, to) : -EPROTO;
++	iounmap(base);
++	pr_info("udx710 trial: kernel checkpoint %04x -> %04x result=%d\n",
++		from, to, ret);
++	return ret;
++}
++static int __init udx710_trial_early(void)
++{
++	return trial_checkpoint(UDX_RTC_IMAGE_ENTRY, UDX_RTC_KERNEL_EARLY);
++}
++early_initcall(udx710_trial_early);
++/* Runs after SMP and driver_init, before the ADI device_initcall. */
++static int __init udx710_trial_core(void)
++{
++	return trial_checkpoint(UDX_RTC_KERNEL_EARLY, UDX_RTC_DRIVER_FRAMEWORK);
++}
++core_initcall(udx710_trial_core);
+diff --git a/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
+--- a/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
++++ b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
+@@ -0,0 +1,20 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/reset/sprd,sc2730-poweroff.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: Spreadtrum SC2730 PMIC system power-off
++maintainers:
++  - Baolin Wang <baolin.wang@unisoc.com>
++description: |
++  SC2730 system power-off block under the ADI/SPI PMIC. The power-down
++  sequence executes in the sleepable system power-off preparation phase,
++  with PSCI as the final firmware fallback.
++properties:
++  compatible:
++    const: sprd,sc2730-poweroff
++  reg:
++    items:
++      - const: 0x1820
++required: [compatible, reg]
++additionalProperties: false
+diff --git a/drivers/power/reset/sc27xx-poweroff.c b/drivers/power/reset/sc27xx-poweroff.c
+--- a/drivers/power/reset/sc27xx-poweroff.c
++++ b/drivers/power/reset/sc27xx-poweroff.c
+@@ -5,10 +5,12 @@
+  */
+ 
+ #include <linux/cpu.h>
++#include <linux/delay.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm.h>
++#include <linux/reboot.h>
+ #include <linux/regmap.h>
+ #include <linux/syscore_ops.h>
+ 
+@@ -56,8 +58,73 @@
+ 	regmap_write(regmap, SC27XX_PWR_PD_HW, SC27XX_PWR_OFF_EN);
+ }
+ 
++struct sc27xx_poweroff_variant {
++	unsigned int sleep_reg, sleep_value, power_reg, power_value;
++};
++static const struct sc27xx_poweroff_variant sc2730_data = {
++	.sleep_reg = 0x1a48,
++	.sleep_value = BIT(2),
++	.power_reg = 0x1820,
++	.power_value = BIT(0),
++};
++struct sc27xx_poweroff_context {
++	struct device *dev;
++	struct regmap *map;
++	const struct sc27xx_poweroff_variant *variant;
++};
++
++static int sc27xx_poweroff_prepare(struct sys_off_data *data)
++{
++	struct sc27xx_poweroff_context *off = data->cb_data;
++	const struct sc27xx_poweroff_variant *v = off->variant;
++	int ret;
++
++	/*
++	 * SC2730 ADI/SPI may sleep: after device shutdown, before CPU migration
++	 * and atomic syscore shutdown. PSCI remains the genuine final fallback.
++	 */
++	ret = regmap_write(off->map, v->sleep_reg, v->sleep_value);
++	if (!ret)
++		ret = regmap_write(off->map, v->power_reg, v->power_value);
++	if (ret) {
++		dev_emerg(off->dev, "PMIC power-off write failed: %d\n", ret);
++		return NOTIFY_DONE;
++	}
++	msleep(1000);
++	dev_emerg(
++		off->dev,
++		"PMIC power-off request returned; trying firmware fallback\n");
++	return NOTIFY_DONE;
++}
++
++static int
++sc27xx_register_prepare(struct platform_device *pdev,
++			const struct sc27xx_poweroff_variant *variant)
++{
++	struct sc27xx_poweroff_context *off;
++
++	off = devm_kzalloc(&pdev->dev, sizeof(*off), GFP_KERNEL);
++	if (!off)
++		return -ENOMEM;
++	off->dev = &pdev->dev;
++	off->variant = variant;
++	off->map = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!off->map)
++		return -ENODEV;
++	return devm_register_sys_off_handler(&pdev->dev,
++					     SYS_OFF_MODE_POWER_OFF_PREPARE,
++					     SYS_OFF_PRIO_PLATFORM,
++					     sc27xx_poweroff_prepare, off);
++}
++
+ static int sc27xx_poweroff_probe(struct platform_device *pdev)
+ {
++	const struct platform_device_id *id = platform_get_device_id(pdev);
++
++	if (id && id->driver_data)
++		return sc27xx_register_prepare(pdev,
++					       (const void *)id->driver_data);
++	/* Existing SC2731 path is unchanged; its shutdown contract is separate. */
+ 	if (regmap)
+ 		return -EINVAL;
+ 
+@@ -72,7 +139,8 @@
+ 
+ static const struct platform_device_id sc27xx_poweroff_id_table[] = {
+ 	{ "sc2731-poweroff" },
+-	{ }
++	{ "sc2730-poweroff", (kernel_ulong_t)&sc2730_data },
++	{}
+ };
+ MODULE_DEVICE_TABLE(platform, sc27xx_poweroff_id_table);
+ 
+@@ -87,4 +155,4 @@
+ 
+ MODULE_DESCRIPTION("Power off driver for SC27XX PMIC Device");
+ MODULE_AUTHOR("Baolin Wang <baolin.wang@unisoc.com>");
+-MODULE_LICENSE("GPL v2");
++MODULE_LICENSE("GPL");
+diff --git a/include/linux/udx710-trial.h b/include/linux/udx710-trial.h
+--- a/include/linux/udx710-trial.h
++++ b/include/linux/udx710-trial.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _UDX710_TRIAL_H
++#define _UDX710_TRIAL_H
++/*
++ * Fixed SC2730 RTC spare profile. Only bits 11:9 encode the stage;
++ * alarm lock bits 7:0, alarm flag bit8 and bits15:12 stay unchanged.
++ */
++#define UDX_RTC_ORIGINAL 0xb65au
++#define UDX_RTC_ENTRY_GUARD 0xb45au
++#define UDX_RTC_IMAGE_ENTRY 0xb05au
++#define UDX_RTC_KERNEL_EARLY 0xb25au
++#define UDX_RTC_DRIVER_FRAMEWORK 0xb85au
++#define UDX_RTC_INITRAMFS 0xba5au
++#define UDX_RTC_RECOVERY_READY 0xbc5au
++#define UDX_RTC_RUNTIME_VERIFIED 0xbe5au
++#define UDX_RTC_OPENWRT_READY UDX_RTC_RUNTIME_VERIFIED
++static inline int udx_rtc_stage_value(unsigned int value)
++{
++	return (value & ~0x0e00u) == 0xb05au;
++}
++#endif

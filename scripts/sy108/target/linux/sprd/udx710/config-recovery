@@ -1,5 +1,5 @@
 # SY108 Recovery: fixed USB device, software NCM and minimal platform drivers.
-# Merged after config-7.3 to omit baseband and hardware USB offload.
+# Merged after config-7.4 to omit baseband and hardware USB offload.
 # CONFIG_USB_XHCI_HCD is not set
 # CONFIG_USB_XHCI_PLATFORM is not set
 # CONFIG_USB_DWC3_HOST is not set

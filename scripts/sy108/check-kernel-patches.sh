@@ -4,25 +4,33 @@ set -u
 OW="${1:-}"
 if [ -z "$OW" ]; then
 	for d in openwrt .; do
-		[ -f "$d/target/linux/generic/kernel-7.3" ] && OW="$d" && break
+		[ -f "$d/target/linux/generic/kernel-7.4" ] && OW="$d" && break
 	done
 fi
-if [ -z "$OW" ] || [ ! -f "$OW/target/linux/generic/kernel-7.3" ]; then
-	echo "::error::openwrt tree / kernel-7.3 not found" >&2
+if [ -z "$OW" ] || [ ! -f "$OW/target/linux/generic/kernel-7.4" ]; then
+	echo "::error::openwrt tree / kernel-7.4 not found" >&2
 	exit 2
 fi
 OW=$(cd "$OW" && pwd) || exit 2
 
-KVF="$OW/target/linux/generic/kernel-7.3"
-SUB=$(sed -n 's/^LINUX_VERSION-7\.3 *= *\.//p' "$KVF" | head -1)
-HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.3\.$SUB *= *//p" "$KVF" | head -1)
-case "$SUB" in ''|*[!0-9]*) echo "::error::cannot parse kernel sublevel from $KVF" >&2; exit 2;; esac
-KVER="7.3.$SUB"
-PATCH_DIR="$GITHUB_WORKSPACE/scripts/sy108/target/linux/sprd/patches-7.3"
-[ -d "$PATCH_DIR" ] || PATCH_DIR="$OW/../scripts/sy108/target/linux/sprd/patches-7.3"
-[ -d "$PATCH_DIR" ] || PATCH_DIR="$(dirname "$OW")/scripts/sy108/target/linux/sprd/patches-7.3"
+KVF="$OW/target/linux/generic/kernel-7.4"
+SUB=$(sed -n 's/^LINUX_VERSION-7\.4 *= *//p' "$KVF" | head -1)
+SUB=${SUB#.}
+case "$SUB" in '') SUB=0 ;; *[!0-9]*) echo "::error::cannot parse kernel sublevel from $KVF" >&2; exit 2;; esac
+if [ "$SUB" = "0" ]; then
+	HASH=$(sed -n 's/^LINUX_KERNEL_HASH-7\.4 *= *//p' "$KVF" | head -1)
+	KNAME="linux-7.4.tar.xz"
+	KVER="7.4"
+else
+	HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.4\.$SUB *= *//p" "$KVF" | head -1)
+	KNAME="linux-7.4.$SUB.tar.xz"
+	KVER="7.4.$SUB"
+fi
+PATCH_DIR="$GITHUB_WORKSPACE/scripts/sy108/target/linux/sprd/patches-7.4"
+[ -d "$PATCH_DIR" ] || PATCH_DIR="$OW/../scripts/sy108/target/linux/sprd/patches-7.4"
+[ -d "$PATCH_DIR" ] || PATCH_DIR="$(dirname "$OW")/scripts/sy108/target/linux/sprd/patches-7.4"
 if [ ! -d "$PATCH_DIR" ]; then
-	echo "::error::patches-7.3 dir not found" >&2
+	echo "::error::patches-7.4 dir not found" >&2
 	exit 2
 fi
 
@@ -34,12 +42,12 @@ if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
 	exit 2
 fi
 
-TARBALL="$OW/dl/linux-$KVER.tar.xz"
+TARBALL="$OW/dl/$KNAME"
 DL=0
 if [ ! -f "$TARBALL" ]; then
 	echo "   dl/ 未缓存 $KVER，临时下载..."
 	mkdir -p "$OW/dl"
-	URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$KVER.tar.xz"
+	URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/$KNAME"
 	curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 560 -o "$TARBALL" "$URL" || {
 		echo "::error::kernel tarball download failed" >&2; exit 2;
 	}
@@ -49,7 +57,7 @@ fi
 if [ -n "$HASH" ]; then
 	actual=$(sha256sum "$TARBALL" | awk '{print $1}')
 	if [ "$actual" != "$HASH" ]; then
-		echo "::error::kernel hash mismatch on linux-$KVER: kernel-7.3 hash=$HASH actual=$actual" >&2
+		echo "::error::kernel hash mismatch on linux-$KVER: kernel-7.4 hash=$HASH actual=$actual" >&2
 		echo "::error::自动跟随写入的内核 hash 与实际源码不符，已阻断编译" >&2
 		exit 2
 	fi
@@ -58,7 +66,7 @@ fi
 WORK=$(mktemp -d) || exit 2
 trap 'rm -rf "$WORK"' EXIT
 tar -xf "$TARBALL" -C "$WORK" || { echo "::error::extract failed" >&2; exit 2; }
-TREE="$WORK/linux-$KVER"
+TREE="$WORK/${KNAME%.tar.xz}"
 [ -d "$TREE" ] || TREE=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -1)
 
 MAX_OFFSET=5
