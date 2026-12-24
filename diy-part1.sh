@@ -18,13 +18,13 @@ echo 'src-git istore https://github.com/linkease/istore;main' >> feeds.conf.defa
 # small
 # echo 'src-git small https://github.com/kenzok8/small' >> feeds.conf.default
 
-# kernel-7.3
+# kernel-7.4
 (
 set -u
 IDX=https://cdn.kernel.org/pub/linux/kernel/v7.x/
-KVF=target/linux/generic/kernel-7.3
-DEF_SUB=10
-DEF_HASH=42d0e97a7573f377b98f372b69a71c4e7551c9694937917134f076d4961030a1
+KVF=target/linux/generic/kernel-7.4
+DEF_SUB=0
+DEF_HASH=59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6
 SUB=$DEF_SUB
 HASH=$DEF_HASH
 LATEST=0
@@ -32,11 +32,17 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 echo "===== 上游 v7.x 现有内核包 ====="
 if curl -fsS --max-time 60 "$IDX" -o "$W/i" && curl -fsS --max-time 60 "${IDX}sha256sums.asc" -o "$W/s"; then
-  grep -oE 'linux-7\.[0-9]+(\.[0-9]+)?\.tar\.xz' "$W/i" | sort -V | uniq
-  N=$(grep -oE 'linux-7\.3\.[0-9]+\.tar\.xz' "$W/i" | sed -E 's/^linux-7\.3\.//; s/\.tar\.xz$//' | sort -n | tail -1)
-  case "$N" in ''|*[!0-9]*) N=$DEF_SUB ;; esac
+  grep -oE 'linux-7\.4(\.[0-9]+)?\.tar\.xz' "$W/i" | sort -V | uniq
+  N=$(grep -oE 'linux-7\.4\.[0-9]+\.tar\.xz' "$W/i" | sed -E 's/^linux-7\.4\.//; s/\.tar\.xz$//' | sort -n | tail -1)
+  case "$N" in ''|*[!0-9]*) N=0 ;; esac
+  # kernel.org: 基础版命名为 linux-7.4.tar.xz (sublevel=0)，后续为 linux-7.4.N.tar.xz
+  if [ "$N" -eq 0 ]; then
+    F=linux-7.4.tar.xz
+  else
+    F=linux-7.4.$N.tar.xz
+  fi
   if [ "$N" -ge "$DEF_SUB" ]; then
-    H=$(awk -v f="linux-7.3.$N.tar.xz" '$2==f{print $1}' "$W/s")
+    H=$(awk -v f="$F" '$2==f{print $1}' "$W/s")
     if printf '%s' "$H" | grep -qE '^[0-9a-f]{64}$'; then
       SUB=$N
       HASH=$H
@@ -46,11 +52,11 @@ if curl -fsS --max-time 60 "$IDX" -o "$W/i" && curl -fsS --max-time 60 "${IDX}sh
 else
   echo "(CDN index or sha256sums.asc unavailable)"
 fi
-printf 'LINUX_VERSION-7.3 = .%s\nLINUX_KERNEL_HASH-7.3.%s = %s\n' "$SUB" "$SUB" "$HASH" > "$KVF"
+printf 'LINUX_VERSION-7.4 = .%s\nLINUX_KERNEL_HASH-7.4.%s = %s\n' "$SUB" "$SUB" "$HASH" > "$KVF"
 if [ "$LATEST" = 1 ]; then
-  echo "kernel-7.3 -> 7.3.$SUB (auto latest)"
+  echo "kernel-7.4 -> 7.4.$SUB (auto latest)"
 else
-  echo "::warning::kernel-7.3 -> 7.3.$SUB (fallback: CDN unreachable or hash missing)"
+  echo "::warning::kernel-7.4 -> 7.4.$SUB (fallback: CDN unreachable or hash missing)"
 fi
 cat "$KVF"
 )

@@ -4,33 +4,39 @@ set -u
 OW="${1:-}"
 if [ -z "$OW" ]; then
 	for d in openwrt /mnt/openwrt .; do
-		[ -f "$d/target/linux/generic/kernel-7.3" ] && OW="$d" && break
+		[ -f "$d/target/linux/generic/kernel-7.4" ] && OW="$d" && break
 	done
 fi
-if [ -z "$OW" ] || [ ! -f "$OW/target/linux/generic/kernel-7.3" ]; then
-	echo "::error::openwrt tree / kernel-7.3 not found" >&2
+if [ -z "$OW" ] || [ ! -f "$OW/target/linux/generic/kernel-7.4" ]; then
+	echo "::error::openwrt tree / kernel-7.4 not found" >&2
 	exit 2
 fi
 OW=$(cd "$OW" && pwd) || exit 2
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) || exit 2
 SCRIPTS="${2:-$SCRIPT_DIR}"
-if [ ! -d "$SCRIPTS/target/linux/msm89xx/patches-7.3" ]; then
+if [ ! -d "$SCRIPTS/target/linux/msm89xx/patches-7.4" ]; then
 	echo "::error::scripts/msm89xx patch dirs not found under $SCRIPTS" >&2
 	exit 2
 fi
 
-KVF="$OW/target/linux/generic/kernel-7.3"
-SUB=$(sed -n 's/^LINUX_VERSION-7\.3 *= *\.//p' "$KVF" | head -1)
-HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.3\.$SUB *= *//p" "$KVF" | head -1)
+KVF="$OW/target/linux/generic/kernel-7.4"
+SUB=$(sed -n 's/^LINUX_VERSION-7\.4 *= *\.//p' "$KVF" | head -1)
+HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.4\.$SUB *= *//p" "$KVF" | head -1)
 case "$SUB" in ''|*[!0-9]*) echo "::error::cannot parse kernel sublevel from $KVF" >&2; exit 2;; esac
-KVER="7.3.$SUB"
+KNAME="linux-7.4.tar.xz"
+if [ "$SUB" != "0" ]; then
+	KVER="7.4.$SUB"
+	KNAME="linux-$KVER.tar.xz"
+else
+	KVER="7.4"
+fi
 
-TARBALL="$OW/dl/linux-$KVER.tar.xz"
+TARBALL="$OW/dl/$KNAME"
 if [ ! -f "$TARBALL" ]; then
 	echo "   dl/ cache miss for $KVER, downloading..."
 	mkdir -p "$OW/dl"
-	URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$KVER.tar.xz"
+	URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/$KNAME"
 	curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 560 -o "$TARBALL" "$URL" || {
 		echo "::error::kernel tarball download failed" >&2; exit 2;
 	}
@@ -38,7 +44,7 @@ fi
 if [ -n "$HASH" ]; then
 	actual=$(sha256sum "$TARBALL" | awk '{print $1}')
 	if [ "$actual" != "$HASH" ]; then
-		echo "::error::kernel hash mismatch on linux-$KVER: kernel-7.3 hash=$HASH actual=$actual" >&2
+		echo "::error::kernel hash mismatch on linux-$KVER: kernel-7.4 hash=$HASH actual=$actual" >&2
 		echo "::error::auto-followed kernel hash does not match source, blocked" >&2
 		exit 2
 	fi
@@ -92,8 +98,8 @@ check_count() {
 
 echo "== kernel patch check: $KVER"
 
-HACKS=$(ls "$SCRIPTS/target/linux/generic/hack-7.3"/*.patch 2>/dev/null | sort)
-TP=$(ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/*.patch 2>/dev/null | sort)
+HACKS=$(ls "$SCRIPTS/target/linux/generic/hack-7.4"/*.patch 2>/dev/null | sort)
+TP=$(ls "$SCRIPTS/target/linux/msm89xx/patches-7.4"/*.patch 2>/dev/null | sort)
 TC=$(ls "$SCRIPTS/toolchain/kernel-headers/patches"/*.patch 2>/dev/null | sort)
 ATH=$(ls "$SCRIPTS/package/kernel/mac80211/patches/ath"/*.patch 2>/dev/null | sort)
 NH=$(printf '%s\n' "$HACKS" | grep -c .)
@@ -101,9 +107,9 @@ NTP=$(printf '%s\n' "$TP" | grep -c .)
 NTC=$(printf '%s\n' "$TC" | grep -c .)
 NATH=$(printf '%s\n' "$ATH" | grep -c .)
 echo "== target/linux: $NH hack + $NTP patches; toolchain: $NTC; ath: $NATH"
-check_count hack-7.3 2 "$NH"
-K73_EXTRA=$(printf '%s\n' "$TP" | grep -cE '/100[0-4]-')
-check_count patches-7.3 $((16 + K73_EXTRA)) "$NTP"
+check_count hack-7.4 2 "$NH"
+K74_EXTRA=$(printf '%s\n' "$TP" | grep -cE '/100[0-4]-')
+check_count patches-7.4 $((16 + K74_EXTRA)) "$NTP"
 check_count toolchain 1 "$NTC"
 check_count ath 12 "$NATH"
 
@@ -249,7 +255,7 @@ AIC_PATCH="$SCRIPTS/patches/090-linux7-fix-in_irq.patch"
 AIC_TARP=$(ls "$OW/dl"/aic8800-*.tar.zst 2>/dev/null | head -1)
 if [ ! -f "$AIC_PATCH" ]; then
 	echo "  [FAIL] 090-linux7-fix-in_irq.patch missing under $SCRIPTS/patches"
-	echo "::error::aic8800 090 patch not found, 7.3.7 in_irq build will break"
+	echo "::error::aic8800 090 patch not found, 7.4 in_irq build will break"
 	fail=$((fail+1))
 elif [ -z "$AIC_TARP" ] || [ ! -f "$AIC_TARP" ]; then
 	echo "  [FAIL] aic8800 source tarball not found in dl/"
@@ -275,7 +281,7 @@ else
 	if [ -f "$AIC_RX" ]; then
 		if grep -qF 'in_irq' "$AIC_RX"; then
 			echo "  [FAIL] aic8800 rwnx_rx.c: in_irq still present after 090 patch"
-			echo "::error::aic8800 090 patch did not remove in_irq, 7.3.7 build will break"
+			echo "::error::aic8800 090 patch did not remove in_irq, 7.4 build will break"
 			fail=$((fail+1))
 		else
 			echo "  [OK]   aic8800 rwnx_rx.c: in_irq removed by 090 patch"; ok=$((ok+1))
@@ -287,7 +293,7 @@ else
 fi
 
 echo "== sound Kconfig patch presence"
-P0105="$SCRIPTS/target/linux/msm89xx/patches-7.3/0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch"
+P0105="$SCRIPTS/target/linux/msm89xx/patches-7.4/0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch"
 if [ ! -f "$P0105" ]; then
 	echo "  [FAIL] 0105-sound-core-add-prompt-to-snd-hwdep-and-compress.patch missing"
 	echo "::error::0105 sound Kconfig patch not found under $SCRIPTS, kmod-sound-core will hit snd-hwdep.ko is missing"
@@ -368,7 +374,7 @@ check_ath_landing 'flushing stale scan'   'net/wireless/core.c'                 
 check_ath_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' '101-ampdu-latch'      || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'ieee80211_has_protected' 'drivers/net/wireless/ath/wcn36xx/txrx.c' '102-rx-decryption-flags' || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'fw_dead'          'drivers/net/wireless/ath/wcn36xx/smd.c'   '99z-dead-fw-remove'   || ath_land_fail=$((ath_land_fail+1))
-if ls "$SCRIPTS/target/linux/msm89xx/patches-7.3"/100[0-4]-*.patch >/dev/null 2>&1; then
+if ls "$SCRIPTS/target/linux/msm89xx/patches-7.4"/100[0-4]-*.patch >/dev/null 2>&1; then
 	check_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' || ath_land_fail=$((ath_land_fail+1))
 	check_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
 	check_landing 'DELETE_BSS_TRIES'    'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
