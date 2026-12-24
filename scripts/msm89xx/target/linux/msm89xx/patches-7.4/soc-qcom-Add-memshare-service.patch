@@ -28,7 +28,7 @@ Signed-off-by: Stephan Gerhold <stephan@gerhold.net>
 diff --git a/drivers/soc/qcom/Kconfig b/drivers/soc/qcom/Kconfig
 --- a/drivers/soc/qcom/Kconfig
 +++ b/drivers/soc/qcom/Kconfig
-@@ -67,6 +67,14 @@
+@@ -66,6 +66,14 @@
  	  SDM845. This provides interfaces to clients that use the LLCC.
  	  Say yes here to enable LLCC slice driver.
  
