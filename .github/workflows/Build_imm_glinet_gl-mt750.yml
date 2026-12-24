@@ -1,4 +1,4 @@
-name: Build_imm_xiaomi_miwifi-mini
+name: Build_imm_glinet_gl-mt750
 
 on:
   repository_dispatch:
@@ -16,7 +16,7 @@ on:
         type: boolean
 
 env:
-  CONFIG_FILE: 'config/xiaomi_miwifi-mini.config'
+  CONFIG_FILE: 'config/glinet_gl-mt750.config'
   REPO_URL: https://github.com/immortalwrt/immortalwrt
   REPO_BRANCH: master
   DIY_P5_SH: diy-part5.sh
@@ -149,11 +149,9 @@ jobs:
         find dl -size -1024c -delete
 
     - name: 查看 openwrt 目录
-      run: ls -la openwrt/
-      
-           ls -l .config
-      
-           ls -la openwrt/.config
+      run: |
+        ls -la openwrt/
+        ls -l openwrt/.config
 
     - name: Compile the OpenWrt
       id: compile
@@ -193,17 +191,17 @@ jobs:
       id: tag
       if: env.UPLOAD_RELEASE == 'true' && steps.organize.outputs.status == 'success'
       run: |
-        echo "release_tag=MIWIFI-MINI-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
-        echo "🚀 immortalwrt firmware for xiaomi_miwifi-mini_7620A WIFI路由模块" >> release.txt
+        echo "release_tag=GL-MT750-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        echo "🚀 immortalwrt firmware for glinet_gl-mt750 (MT7620A)" >> release.txt
         echo "----------------------" >> release.txt
-        echo "- 设备: xiaomi_miwifi-mini WIFI路由模块" >> release.txt
+        echo "- 设备: GL-MT750 (glinet_gl-mt750, MT7620A)" >> release.txt
         echo "- 时间: $(date +"%Y-%m-%d %H:%M")" >> release.txt
         echo "- 内核版本: $(grep -h "kmod-usb2" ${{ env.FIRMWARE }}/*.manifest 2>/dev/null | awk -F' - ' '{print $2}' | grep -oP '[5-6]\.[0-9]+\.[0-9]+' | head -1 || echo '未知')" >> release.txt
         echo "- 源码仓库: ${{ env.REPO_URL }}" >> release.txt
         echo "- 分支: ${{ env.REPO_BRANCH }}" >> release.txt
         echo "- 管理地址: 192.168.10.1" >> release.txt
         echo "- 登录账号: root" >> release.txt
-        echo "- 密码: 无" >> release.txt
+        echo "- 密码: root" >> release.txt
         echo "" >> release.txt
         echo "<details>" >> release.txt
         echo "<summary>主要插件</summary>" >> release.txt
@@ -238,7 +236,7 @@ jobs:
 
 
     - name: Drop stale release with same tag
-      if: steps.tag.outputs.status == 'success'
+      if: steps.organize.outputs.status == 'success'
       continue-on-error: true
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -280,10 +278,10 @@ jobs:
           echo "::warning::本次未产出有效固件(tag=${SELF_TAG:-none})，跳过清理，历史 Release 一律保留"
           exit 0
         fi
-        echo "本次 Release 有效: $SELF_TAG，仅清理本项目 MIWIFI-MINI-* 旧 Release"
+        echo "本次 Release 有效: $SELF_TAG，仅清理本项目 GL-MT750-* 旧 Release"
 
         gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' \
-        | grep -E '^MIWIFI-MINI-' \
+        | grep -E '^GL-MT750-' \
         | grep -v -x -F "$SELF_TAG" \
         | while read -r tag; do
             [ -n "$tag" ] || continue
@@ -296,7 +294,7 @@ jobs:
 
         comm -23 \
           <(gh api "repos/$R/git/refs/tags" --paginate \
-              --jq '.[].ref|sub("^refs/tags/";"")' | grep -E '^MIWIFI-MINI-' | sort -u) \
+              --jq '.[].ref|sub("^refs/tags/";"")' | grep -E '^GL-MT750-' | sort -u) \
           <(gh api "repos/$R/releases?per_page=100" --paginate --jq '.[].tag_name' | sort -u) |
         while read -r tag; do
           [ -n "$tag" ] || continue
