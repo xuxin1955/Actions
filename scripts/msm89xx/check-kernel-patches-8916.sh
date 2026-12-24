@@ -21,9 +21,14 @@ if [ ! -d "$SCRIPTS/target/linux/msm89xx/patches-7.4" ]; then
 fi
 
 KVF="$OW/target/linux/generic/kernel-7.4"
-SUB=$(sed -n 's/^LINUX_VERSION-7\.4 *= *\.//p' "$KVF" | head -1)
-HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.4\.$SUB *= *//p" "$KVF" | head -1)
-case "$SUB" in ''|*[!0-9]*) echo "::error::cannot parse kernel sublevel from $KVF" >&2; exit 2;; esac
+SUB=$(sed -n 's/^LINUX_VERSION-7\.4 *= *//p' "$KVF" | head -1)
+SUB=${SUB#.}
+case "$SUB" in '') SUB=0 ;; *[!0-9]*) echo "::error::cannot parse kernel sublevel from $KVF" >&2; exit 2;; esac
+if [ "$SUB" = "0" ]; then
+	HASH=$(sed -n 's/^LINUX_KERNEL_HASH-7\.4 *= *//p' "$KVF" | head -1)
+else
+	HASH=$(sed -n "s/^LINUX_KERNEL_HASH-7\.4\.$SUB *= *//p" "$KVF" | head -1)
+fi
 KNAME="linux-7.4.tar.xz"
 if [ "$SUB" != "0" ]; then
 	KVER="7.4.$SUB"
