@@ -33,11 +33,10 @@ index b3e194b..486f75a 100644
          usb_dev->chipid = PRODUCT_ID_AIC8800D81;
          aicwf_usb_rx_aggr = true;
          AICWFDBG(LOGINFO, "%s USE AIC8800D81\r\n", __func__);
-@@ -2668,6 +2680,35 @@ static struct usb_device_id aicwf_usb_id_table[] = {
+@@ -2668,6 +2680,34 @@ static struct usb_device_id aicwf_usb_id_table[] = {
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800D40WN, 0xff, 0xff, 0xff)},
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800DLN, 0xff, 0xff, 0xff)},
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800DWN, 0xff, 0xff, 0xff)},
-+    /* OEM / rebranded devices */
 +    {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC, USB_PRODUCT_ID_AIC8800DE, 0xff, 0xff, 0xff)},
 +    {USB_DEVICE(USB_VENDOR_ID_AIC, USB_PRODUCT_ID_AIC8800M80_CUS1)},
 +    {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800D81, 0xff, 0xff, 0xff)},
@@ -83,11 +82,10 @@ index 7353999..22bca66 100644
  
  #ifndef CONFIG_USB_BT
  #define USB_PRODUCT_ID_AIC8800          0x8800
-@@ -44,6 +47,34 @@
+@@ -44,6 +47,33 @@
  #define USB_PRODUCT_ID_AIC8800DLN       0x8871
  #endif
  
-+/* OEM / rebranded AIC8800 products */
 +#define USB_PRODUCT_ID_TP               0x014e
 +#define USB_PRODUCT_ID_MERCURY          0x014b
 +#define USB_PRODUCT_ID_TENDA            0x0013
@@ -145,11 +143,10 @@ diff --git a/src/USB/driver_fw/drivers/aic_btusb/aic_btusb.c b/src/USB/driver_fw
 index 185fcc6..9623f5f 100644
 --- a/src/USB/driver_fw/drivers/aic_btusb/aic_btusb.c
 +++ b/src/USB/driver_fw/drivers/aic_btusb/aic_btusb.c
-@@ -68,6 +68,34 @@ static volatile uint16_t    dlfw_dis_state = 0;
+@@ -68,6 +68,33 @@ static volatile uint16_t    dlfw_dis_state = 0;
  #define USB_PRODUCT_ID_AIC8800D40N			0x8d48
  #define USB_PRODUCT_ID_AIC8800D40LN			0x8d49
  #define USB_PRODUCT_ID_AIC8800DLN			0x8871
-+/* OEM / rebranded devices */
 +#define USB_VENDOR_ID_TP                 0x2357
 +#define USB_VENDOR_ID_TENDA              0x2604
 +#define USB_PRODUCT_ID_TP                0x014e
@@ -180,11 +177,10 @@ index 185fcc6..9623f5f 100644
  
  enum AICWF_IC{
  	PRODUCT_ID_AIC8801	=	0,
-@@ -3720,6 +3748,34 @@ static struct usb_device_id btusb_table[] = {
+@@ -3720,6 +3748,33 @@ static struct usb_device_id btusb_table[] = {
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800D40N, 0xe0, 0x01,0x01)},
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800D40LN, 0xe0, 0x01,0x01)},
      {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800DLN, 0xe0, 0x01,0x01)},
-+    /* OEM / rebranded devices (Bluetooth interface class only) */
 +    {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC, USB_PRODUCT_ID_AIC8800DE, 0xe0, 0x01, 0x01)},
 +    {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC, USB_PRODUCT_ID_AIC8800M80_CUS1, 0xe0, 0x01, 0x01)},
 +    {USB_DEVICE_AND_INTERFACE_INFO(USB_VENDOR_ID_AIC_V2, USB_PRODUCT_ID_AIC8800D80, 0xe0, 0x01, 0x01)},
