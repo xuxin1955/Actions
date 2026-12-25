@@ -61,6 +61,7 @@ patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/msm89xx/patches/009-mac80211-ad
 	exit 1
 }
 
+
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/300-bluez-main-conf-secure-connections-off.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/utils/bluez/patches/300-bluez-main-conf-secure-connections-off.patch"
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/005-pulseaudio-system-pa-auth-anonymous.patch" "$GITHUB_WORKSPACE/openwrt/feeds/packages/sound/pulseaudio/patches/005-pulseaudio-system-pa-auth-anonymous.patch"
@@ -72,3 +73,5 @@ cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/004-ovpn-backports-module-version.
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/090-linux7-fix-in_irq.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/090-linux7-fix-in_irq.patch"
 
 cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/091-aic8800-fix-nl80211-key-type.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/091-aic8800-fix-nl80211-key-type.patch"
+
+cp "$GITHUB_WORKSPACE/scripts/msm89xx/patches/092-aic8800-add-oem-usb-ids.patch" "$GITHUB_WORKSPACE/openwrt/package/kernel/aic8800/patches/092-aic8800-add-oem-usb-ids.patch"

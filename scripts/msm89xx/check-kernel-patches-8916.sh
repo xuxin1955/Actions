@@ -260,17 +260,27 @@ if [ -n "$OVPN_MAIN" ]; then
 	fi
 fi
 
-echo "== package patches: aic8800 (in_irq fix, linux-$KVER)"
+echo "== package patches: aic8800 (in_irq fix + OEM USB IDs, linux-$KVER)"
 AIC_MK="$OW/package/kernel/aic8800/Makefile"
 AIC_PATCH="$SCRIPTS/patches/090-linux7-fix-in_irq.patch"
+AIC_OEM_PATCH="$SCRIPTS/patches/092-aic8800-add-oem-usb-ids.patch"
+AIC_OEM_INSTALLED="$OW/package/kernel/aic8800/patches/092-aic8800-add-oem-usb-ids.patch"
 AIC_TARP=$(ls "$OW/dl"/aic8800-*.tar.zst 2>/dev/null | head -1)
 if [ ! -f "$AIC_PATCH" ]; then
 	echo "  [FAIL] 090-linux7-fix-in_irq.patch missing under $SCRIPTS/patches"
 	echo "::error::aic8800 090 patch not found, 7.4 in_irq build will break"
 	fail=$((fail+1))
+elif [ ! -f "$AIC_OEM_PATCH" ]; then
+	echo "  [FAIL] 092-aic8800-add-oem-usb-ids.patch missing under $SCRIPTS/patches"
+	echo "::error::aic8800 092 patch not found, OEM USB IDs (2604/3625/2357/368b/a69c 88de) will be missing"
+	fail=$((fail+1))
+elif [ ! -f "$AIC_OEM_INSTALLED" ] || ! cmp -s "$AIC_OEM_PATCH" "$AIC_OEM_INSTALLED"; then
+	echo "  [FAIL] 092 patch not installed into openwrt/package/kernel/aic8800/patches (or content differs)"
+	echo "::error::diy-part2.sh did not copy 092-aic8800-add-oem-usb-ids.patch into aic8800/patches, OEM USB IDs will be missing from firmware"
+	fail=$((fail+1))
 elif [ -z "$AIC_TARP" ] || [ ! -f "$AIC_TARP" ]; then
 	echo "  [FAIL] aic8800 source tarball not found in dl/"
-	echo "::error::aic8800 tarball missing, cannot verify 090 patch"
+	echo "::error::aic8800 tarball missing, cannot verify 090/092 patches"
 	fail=$((fail+1))
 else
 	AIC_HASH=$(sed -n 's/^PKG_MIRROR_HASH *:= *//p' "$AIC_MK" 2>/dev/null | head -1)
@@ -285,9 +295,10 @@ else
 	mkdir -p "$WORK/aic8800"
 	tar --zstd -xf "$AIC_TARP" -C "$WORK/aic8800" || { echo "::error::aic8800 tarball extract failed" >&2; fail=$((fail+1)); }
 	AIC_TREE=$(find "$WORK/aic8800" -mindepth 1 -maxdepth 1 -type d | head -1)
-	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | grep -v '090-linux7-fix-in_irq.patch' | sort)
+	AIC_BASE=$(ls "$OW/package/kernel/aic8800/patches"/0*.patch 2>/dev/null | grep -vE '090-linux7-fix-in_irq\.patch|092-aic8800-add-oem-usb-ids\.patch' | sort)
 	apply_group "$AIC_TREE" $AIC_BASE
 	apply_group "$AIC_TREE" "$AIC_PATCH"
+	apply_group "$AIC_TREE" "$AIC_OEM_PATCH"
 	AIC_RX="$AIC_TREE/src/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c"
 	if [ -f "$AIC_RX" ]; then
 		if grep -qF 'in_irq' "$AIC_RX"; then
@@ -300,6 +311,37 @@ else
 	else
 		echo "  [FAIL] aic8800 rwnx_rx.c not found in tarball"
 		fail=$((fail+1))
+	fi
+
+	AIC_DIR="$AIC_TREE/src/USB/driver_fw/drivers"
+	AIC_OEM_FAIL=0
+	check_aic_oem() {
+		local rel="$1" sym="$2"
+		if [ ! -f "$AIC_DIR/$rel" ]; then
+			echo "  [FAIL] aic8800 092 landing: missing file $rel"
+			AIC_OEM_FAIL=$((AIC_OEM_FAIL+1))
+		elif ! grep -qF -- "$sym" "$AIC_DIR/$rel" 2>/dev/null; then
+			echo "  [FAIL] aic8800 092 landing: missing '$sym' in $rel"
+			AIC_OEM_FAIL=$((AIC_OEM_FAIL+1))
+		fi
+	}
+	check_aic_oem 'aic8800/aic8800_fdrv/aicwf_usb.c' 'USB_PRODUCT_ID_TENDA_TX1U_NANO'
+	check_aic_oem 'aic8800/aic8800_fdrv/aicwf_usb.c' 'pid == USB_PRODUCT_ID_TENDA_TX1U_NANO'
+	check_aic_oem 'aic8800/aic8800_fdrv/aicwf_usb.h' 'USB_VENDOR_ID_TENDA_V2'
+	check_aic_oem 'aic8800/aic_load_fw/aicwf_usb.c' 'USE AIC8800D81 (368b:8d81)'
+	check_aic_oem 'aic_btusb/aic_btusb.c' 'USB_PRODUCT_ID_TENDA_U11_PRO_V2'
+	if grep -q '^CONFIG_USB_BT=y' "$AIC_DIR/aic8800/aic8800_fdrv/Makefile" 2>/dev/null; then
+		:
+	else
+		echo "  [FAIL] aic8800_fdrv Makefile: CONFIG_USB_BT != y, OEM id_table entries are compiled out"
+		echo "::error::aic8800_fdrv CONFIG_USB_BT!=y, 092 OEM id_table entries fall in #ifndef branch and are not built"
+		AIC_OEM_FAIL=$((AIC_OEM_FAIL+1))
+	fi
+	if [ "$AIC_OEM_FAIL" -gt 0 ]; then
+		echo "::error::aic8800 092 patch landing check failed ($AIC_OEM_FAIL), OEM USB IDs will not bind"
+		fail=$((fail+1))
+	else
+		echo "  [OK]   aic8800 092 OEM USB IDs landed (fdrv / load_fw / btusb, CONFIG_USB_BT=y)"; ok=$((ok+1))
 	fi
 fi
 

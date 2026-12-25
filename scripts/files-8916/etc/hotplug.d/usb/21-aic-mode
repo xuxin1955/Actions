@@ -1,0 +1,4 @@
+#!/bin/sh
+[ -x /sbin/usbmode ] || exit 0
+[ -f /etc/aic.json ] || exit 0
+/sbin/usbmode -s -c /etc/aic.json
