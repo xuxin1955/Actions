@@ -1,0 +1,34 @@
+--- a/drivers/net/wireless/ath/wcn36xx/main.c
++++ b/drivers/net/wireless/ath/wcn36xx/main.c
+@@ -902,6 +902,13 @@
+ 
+ 		if (!is_zero_ether_addr(bss_conf->bssid)) {
+ 			vif_priv->is_joining = true;
++			/*
++			 * Firmware has only WCN36XX_HAL_NUM_BSSID (2) BSS slots.
++			 * Dropping bss_index without deleting the old BSS leaks the
++			 * slot on every STA re-join when bssid changes without a
++			 * zero-bssid teardown in between.  Free it explicitly.
++			 */
++			wcn36xx_smd_delete_bss(wcn, vif);
+ 			vif_priv->bss_index = WCN36XX_HAL_BSS_INVALID_IDX;
+ 			wcn36xx_smd_set_link_st(wcn, bss_conf->bssid, vif->addr,
+ 						WCN36XX_HAL_LINK_PREASSOC_STATE);
+@@ -1009,6 +1016,8 @@
+ 
+ 		if (bss_conf->enable_beacon) {
+ 			vif_priv->dtim_period = bss_conf->dtim_period;
++			/* Do not leak the previous AP BSS slot on beacon restart */
++			wcn36xx_smd_delete_bss(wcn, vif);
+ 			vif_priv->bss_index = WCN36XX_HAL_BSS_INVALID_IDX;
+ 			wcn36xx_smd_config_bss(wcn, vif, NULL,
+ 					       vif->addr, false);
+@@ -1064,6 +1073,8 @@
+ 	mutex_lock(&wcn->conf_mutex);
+ 
+ 	list_del(&vif_priv->list);
++	/* Interface may be removed before BSSID/beacon teardown reached us */
++	wcn36xx_smd_delete_bss(wcn, vif);
+ 	wcn36xx_smd_delete_sta_self(wcn, vif->addr);
+ 
+ 	mutex_unlock(&wcn->conf_mutex);

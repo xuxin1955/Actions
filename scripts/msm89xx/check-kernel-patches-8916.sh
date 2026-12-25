@@ -116,7 +116,13 @@ check_count hack-7.4 2 "$NH"
 K74_EXTRA=$(printf '%s\n' "$TP" | grep -cE '/100[0-4]-')
 check_count patches-7.4 $((16 + K74_EXTRA)) "$NTP"
 check_count toolchain 1 "$NTC"
-check_count ath 12 "$NATH"
+check_count ath 13 "$NATH"
+P99ZZ="$SCRIPTS/package/kernel/mac80211/patches/ath/99zz-wcn36xx-delete-old-bss-before-reconfig.patch"
+if [ ! -f "$P99ZZ" ]; then
+	echo "::error::99zz-wcn36xx-delete-old-bss-before-reconfig.patch missing under $SCRIPTS/package/kernel/mac80211/patches/ath"
+	echo "::error::ath patch set out of sync (need 99zz BSS slot fix), blocked"
+	exit 2
+fi
 
 mkdir -p "$WORK/t1"
 tar -xf "$TARBALL" -C "$WORK/t1" || { echo "::error::extract failed" >&2; exit 2; }
@@ -379,6 +385,18 @@ check_ath_landing 'flushing stale scan'   'net/wireless/core.c'                 
 check_ath_landing 'dpu_ne = 1'         'drivers/net/wireless/ath/wcn36xx/txrx.c' '101-ampdu-latch'      || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'ieee80211_has_protected' 'drivers/net/wireless/ath/wcn36xx/txrx.c' '102-rx-decryption-flags' || ath_land_fail=$((ath_land_fail+1))
 check_ath_landing 'fw_dead'          'drivers/net/wireless/ath/wcn36xx/smd.c'   '99z-dead-fw-remove'   || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'Dropping bss_index without deleting the old BSS' 'drivers/net/wireless/ath/wcn36xx/main.c' '99zz-bss-rejoin'    || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'Do not leak the previous AP BSS slot'            'drivers/net/wireless/ath/wcn36xx/main.c' '99zz-bss-ap-beacon'   || ath_land_fail=$((ath_land_fail+1))
+check_ath_landing 'Interface may be removed before BSSID/beacon'    'drivers/net/wireless/ath/wcn36xx/main.c' '99zz-bss-remove-vif'  || ath_land_fail=$((ath_land_fail+1))
+ATH_MAIN_C="$T3/drivers/net/wireless/ath/wcn36xx/main.c"
+DEL_BSS_CALLS=$(grep -c 'wcn36xx_smd_delete_bss(wcn, vif);' "$ATH_MAIN_C" 2>/dev/null || true)
+[ -z "$DEL_BSS_CALLS" ] && DEL_BSS_CALLS=0
+if [ "$DEL_BSS_CALLS" -ge 5 ]; then
+	echo "  [OK]   99zz-bss-slot-leak: main.c delete_bss call sites = $DEL_BSS_CALLS (expected >=5)"
+else
+	echo "::error::99zz-bss-slot-leak landing check: expected >=5 delete_bss call sites in main.c, got $DEL_BSS_CALLS"
+	ath_land_fail=$((ath_land_fail+1))
+fi
 if ls "$SCRIPTS/target/linux/msm89xx/patches-7.4"/100[0-4]-*.patch >/dev/null 2>&1; then
 	check_landing 'scan_timeout_work'   'drivers/net/wireless/ath/wcn36xx/main.c' || ath_land_fail=$((ath_land_fail+1))
 	check_landing '!wcn->scan_req'      'drivers/net/wireless/ath/wcn36xx/smd.c'  || ath_land_fail=$((ath_land_fail+1))
