@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ALL_DEVICES: "jz02v10 ufi001c ufi001b ufi103s qrzl903 w001 ufi003 uz801 mf32 mf601 wf2 sp970v11 sp970v10"
+  ALL_DEVICES: "jz02v10 jz03v20 ufi001c ufi001b ufi103s qrzl903 w001 ufi003 uz801 mf32 mf601 wf2 sp970v11 sp970v10"
   BASE_CONFIG: config/jz02v10.config
   REPO_URL: https://github.com/immortalwrt/immortalwrt
   REPO_BRANCH: master

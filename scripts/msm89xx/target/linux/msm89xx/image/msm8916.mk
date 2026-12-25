@@ -142,4 +142,15 @@ define Device/openstick-sp970v10
 endef
 TARGET_DEVICES += openstick-sp970v10
 
+define Device/openstick-jz03v20
+  $(Device/msm8916)
+  DEVICE_VENDOR := Zhihe
+  DEVICE_MODEL := OpenStick JZ03V20
+  DEVICE_DTS := msm8916-thwc-jz03v20
+  DEVICE_DTS_DIR := ../dts
+  SUPPORTED_DEVICES := thwc,jz03v20 openstick-jz03v20
+  DEVICE_PACKAGES := openstick-tweaks wpad-mesh-openssl qcom-msm8916-modem-openstick-jz03v20-firmware qcom-msm8916-openstick-jz03v20-wcnss-firmware qcom-msm8916-wcnss-openstick-jz03v20-nv
+endef
+TARGET_DEVICES += openstick-jz03v20
+
 endif
