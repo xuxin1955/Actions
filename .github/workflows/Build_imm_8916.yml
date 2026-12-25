@@ -457,7 +457,55 @@ jobs:
         ls -l
 
     - name: Upload firmware to release
+      id: upload_rel
       if: steps.tag.outputs.status == 'success'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ steps.tag.outputs.release_tag }}
+        NAME: ${{ steps.tag.outputs.release_name }}
+        FIRMWARE: ${{ env.FIRMWARE }}
+        PARALLEL: "6"
+        UPLOAD_TIMEOUT: "600"
+        RETRY_BACKOFF: "10"
+      run: |
+        set -uo pipefail
+        R="$GITHUB_REPOSITORY"
+        gh --version
+
+        if gh release view "$TAG" --repo "$R" >/dev/null 2>&1; then
+          gh release edit "$TAG" --repo "$R" --title "$NAME" --notes-file release.txt
+        else
+          gh release create "$TAG" --repo "$R" \
+            --title "$NAME" --notes-file release.txt --target "${GITHUB_REF_NAME}"
+        fi
+
+        cat > upload_one.sh <<'EOF'
+        #!/bin/bash
+        f="$1"; n=$(basename "$f")
+        for i in 1 2 3; do
+          if timeout "${UPLOAD_TIMEOUT:-600}" gh release upload "$TAG" "$f" \
+               --repo "$GITHUB_REPOSITORY" --clobber; then
+            echo "OK   $n (try $i)"; exit 0
+          fi
+          echo "::warning::$n 第 $i 次失败，重试"
+          sleep $((i * ${RETRY_BACKOFF:-10}))
+        done
+        echo "::error::$n 上传失败"; exit 1
+        EOF
+        chmod +x upload_one.sh
+
+        export TAG GITHUB_REPOSITORY UPLOAD_TIMEOUT RETRY_BACKOFF
+        ls -1 "$FIRMWARE"/* | xargs -P "${PARALLEL:-6}" -n 1 ./upload_one.sh
+
+        want=$(ls -1 "$FIRMWARE"/* | wc -l)
+        got=$(gh release view "$TAG" --repo "$R" --json assets \
+              --jq '.assets[].name' | sort -u | wc -l)
+        echo "本地 $want 个文件，release 上 $got 个 asset"
+        [ "$got" -ge "$want" ] || { echo "::error::asset 数量不符，上传不完整"; exit 1; }
+
+    - name: Upload firmware to release
+      if: steps.tag.outputs.status == 'success' && steps.upload_rel.outcome != 'success'
       uses: ncipollo/release-action@main
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -468,6 +516,7 @@ jobs:
         bodyFile: release.txt
         artifacts: ${{ env.FIRMWARE }}/*
         allowUpdates: true
+        replacesArtifacts: true
         draft: false
         prerelease: false
     - name: Cleanup old releases (keep current only)
