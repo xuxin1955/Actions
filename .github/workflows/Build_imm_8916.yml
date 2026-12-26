@@ -466,7 +466,7 @@ jobs:
         NAME: ${{ steps.tag.outputs.release_name }}
         FIRMWARE: ${{ env.FIRMWARE }}
         PARALLEL: "6"
-        UPLOAD_TIMEOUT: "600"
+        UPLOAD_TIMEOUT: "180"
         RETRY_BACKOFF: "10"
       run: |
         set -uo pipefail
@@ -484,7 +484,7 @@ jobs:
         #!/bin/bash
         f="$1"; n=$(basename "$f")
         for i in 1 2 3; do
-          if timeout "${UPLOAD_TIMEOUT:-600}" gh release upload "$TAG" "$f" \
+          if timeout -k 5 "${UPLOAD_TIMEOUT:-180}" gh release upload "$TAG" "$f" \
                --repo "$GITHUB_REPOSITORY" --clobber; then
             echo "OK   $n (try $i)"; exit 0
           fi
@@ -496,7 +496,7 @@ jobs:
         chmod +x upload_one.sh
 
         export TAG GITHUB_REPOSITORY UPLOAD_TIMEOUT RETRY_BACKOFF
-        ls -1 "$FIRMWARE"/* | xargs -P "${PARALLEL:-6}" -n 1 ./upload_one.sh
+        ls -1S "$FIRMWARE"/* | xargs -P "${PARALLEL:-6}" -n 1 ./upload_one.sh
 
         want=$(ls -1 "$FIRMWARE"/* | wc -l)
         got=$(gh release view "$TAG" --repo "$R" --json assets \
@@ -519,6 +519,7 @@ jobs:
         replacesArtifacts: true
         draft: false
         prerelease: false
+        
     - name: Cleanup old releases (keep current only)
       if: success()
       continue-on-error: true
