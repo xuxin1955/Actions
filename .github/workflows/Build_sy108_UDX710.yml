@@ -226,6 +226,37 @@ jobs:
           LIST=$(awk '{print $1}' "$m"  | sed -E 's/:.*$//; s/-[0-9][^-]*$//'  | grep -E '^(luci-app|udx)-'  | sort -u || true)
           [ -n "$LIST" ] && printf '%s\n' "$LIST" | sed 's/^/- /' >> release.txt
         done
+
+        echo "" >> release.txt
+        echo "**USB 网络驱动**" >> release.txt
+        echo "" >> release.txt
+        USBNET=$(grep -hoE 'kmod-usb-net-[a-zA-Z0-9_-]+' "$FIRMWARE_DIR"/*.manifest 2>/dev/null | sort -u || true)
+        if [ -n "$USBNET" ]; then
+          printf '%s\n' "$USBNET" | sed 's/^/- /' >> release.txt
+        else
+          echo "- 无" >> release.txt
+        fi
+
+        echo "" >> release.txt
+        echo "**USB 无线网卡**" >> release.txt
+        echo "" >> release.txt
+        USBWIFI=$(grep -hoP 'kmod-(rtl8xxxu|rtw88-[a-z0-9]*u|rtw89-[a-z0-9]*u|aic8800-(usb|btusb)|rtl(8811au|8812au|8812bu|8821au|8821cu|8822bu|8188eu|8188fu|8192cu|8192eu|8723bu)|ath9k-htc|mt(7601u|7610u|7612u|76x[02]u|7663u|792[12]u)|r8188eu|zd1211rw|carl9170|p54usb)(?![a-zA-Z0-9_-])' "$FIRMWARE_DIR"/*.manifest 2>/dev/null | sort -u || true)
+        if [ -n "$USBWIFI" ]; then
+          printf '%s\n' "$USBWIFI" | sed 's/^/- /' >> release.txt
+        else
+          echo "- 无" >> release.txt
+        fi
+
+        echo "" >> release.txt
+        echo "**USB 网卡固件**" >> release.txt
+        echo "" >> release.txt
+        USBFW=$(grep -hoE '(rtl8821ce|rtl8822ce|r8152)-firmware' "$FIRMWARE_DIR"/*.manifest 2>/dev/null | sort -u || true)
+        if [ -n "$USBFW" ]; then
+          printf '%s\n' "$USBFW" | sed 's/^/- /' >> release.txt
+        else
+          echo "- 无" >> release.txt
+        fi
+
         echo "" >> release.txt
         echo "</details>" >> release.txt
         rm -f "$FIRMWARE_DIR"/*.manifest "$FIRMWARE_DIR"/*.json
