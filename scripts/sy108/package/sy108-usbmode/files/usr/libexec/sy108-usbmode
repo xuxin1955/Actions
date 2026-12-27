@@ -1,0 +1,128 @@
+#!/bin/sh
+set -u
+ROLE=$(find /sys/devices -name sy108_role 2>/dev/null | head -1)
+DEFLOG=/root/usbmode-defer.log
+
+role_now() {
+	if [ -n "$ROLE" ] && [ -r "$ROLE" ]; then cat "$ROLE"; else echo none; fi
+}
+
+gadget_up() {
+	local g u n
+	n=0
+	while [ "$n" -lt 10 ]; do
+		[ -d /sys/class/net/uncm0 ] && return 0
+		sleep 1
+		n=$((n + 1))
+	done
+	g=$(ls -d /sys/kernel/config/usb_gadget/*/ 2>/dev/null | head -1)
+	[ -n "$g" ] || return 0
+	u=$(ls /sys/class/udc 2>/dev/null | head -1)
+	[ -n "$u" ] || return 0
+	[ "$(cat "$g/UDC" 2>/dev/null)" = "$u" ] || return 0
+	echo '' > "$g/UDC" 2>/dev/null
+	echo "$u" > "$g/UDC" 2>/dev/null
+}
+
+switch_role() {
+	local want
+	want=$1
+	if [ -z "$ROLE" ] || [ ! -w "$ROLE" ]; then
+		echo "sy108_role not found or not writable" >&2
+		return 3
+	fi
+	echo "$want" > "$ROLE" || { echo "runtime switch failed" >&2; return 5; }
+	sleep 1
+	[ "$want" = "device" ] && gadget_up
+	echo "runtime switch -> $(role_now)"
+	return 0
+}
+
+case "${1:-status}" in
+status)
+	echo "role=$(role_now)"
+	;;
+set)
+	want="${2:-}"
+	case "$want" in
+		host|device) ;;
+		*) echo "usage: $0 set host|device" >&2; exit 2 ;;
+	esac
+	switch_role "$want"
+	exit $?
+	;;
+defer)
+	want="${2:-}"
+	delay="${3:-5}"
+	case "$want" in
+		host|device) ;;
+		*) echo "usage: $0 defer host|device [delay]" >&2; exit 2 ;;
+	esac
+	case "$delay" in
+		''|*[!0-9]*) delay=5 ;;
+	esac
+	[ "$delay" -gt 30 ] && delay=30
+	echo "$(date '+%F %T') defer $want delay=${delay}s" >> "$DEFLOG"
+	setsid /bin/sh -c "sleep $delay; /usr/libexec/sy108-usbmode set $want" </dev/null >>"$DEFLOG" 2>&1 &
+	echo "queued $want in ${delay}s"
+	;;
+rebind)
+	gadget_up
+	;;
+selftest)
+	fails=0
+	say() { printf '%-24s %s\n' "$1" "$2"; }
+	if [ -n "$ROLE" ] && [ -r "$ROLE" ]; then
+		say "sy108_role" "ok ($(cat "$ROLE" 2>/dev/null))"
+		if [ -w "$ROLE" ]; then
+			say "sy108_role 可写" "ok"
+		else
+			say "sy108_role 可写" "NO"
+			fails=$((fails + 1))
+		fi
+	else
+		say "sy108_role" "MISSING (补丁 0021 未生效)"
+		fails=$((fails + 1))
+	fi
+	if [ -d /sys/bus/platform/drivers/xhci-hcd ]; then
+		say "xhci-hcd" "ok"
+	else
+		say "xhci-hcd" "MISSING (XHCI_HCD 未编入)"
+		fails=$((fails + 1))
+	fi
+	u=$(ls /sys/class/udc 2>/dev/null | head -1)
+	if [ -n "$u" ]; then
+		say "udc" "ok ($u, state=$(cat /sys/class/udc/$u/state 2>/dev/null))"
+	else
+		say "udc" "none (host 模式正常；device 模式异常)"
+	fi
+	g=$(ls -d /sys/kernel/config/usb_gadget/*/ 2>/dev/null | head -1)
+	if [ -n "$g" ]; then
+		say "gadget" "ok ($(basename "$g"), UDC=$(cat "$g/UDC" 2>/dev/null))"
+	else
+		say "gadget" "none (udx-usb 未创建)"
+	fi
+	if [ -d /sys/class/net/uncm0 ]; then
+		say "netdev uncm0" "ok"
+	else
+		say "netdev uncm0" "absent"
+	fi
+	n=$(dmesg 2>/dev/null | grep -c SY108)
+	if [ "$n" -gt 0 ]; then
+		say "dmesg SY108 标记" "$n 行"
+	else
+		say "dmesg SY108 标记" "0 行或 dmesg 不可读"
+	fi
+	say "watchdog 设备" "$(ls /dev/watchdog* 2>/dev/null | tr '\n' ' ')"
+	if [ "$fails" -eq 0 ]; then
+		echo "selftest: PASS"
+		exit 0
+	fi
+	echo "selftest: FAIL ($fails)"
+	exit 1
+	;;
+*)
+	echo "usage: $0 status | set host|device | defer host|device [delay] | rebind | selftest" >&2
+	exit 2
+	;;
+esac

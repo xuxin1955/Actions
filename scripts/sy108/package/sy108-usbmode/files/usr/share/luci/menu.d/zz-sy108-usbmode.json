@@ -1,0 +1,15 @@
+{
+  "admin/udx/usbmode": {
+    "title": "网络模式（USB 口）",
+    "order": 45,
+    "action": {
+      "type": "view",
+      "path": "sy108/usbmode6"
+    },
+    "depends": {
+      "acl": [
+        "sy108-usbmode"
+      ]
+    }
+  }
+}

@@ -1,0 +1,87 @@
+diff --git a/drivers/usb/host/xhci-plat.c b/drivers/usb/host/xhci-plat.c
+index 6fd595f..42f3ff5 100644
+--- a/drivers/usb/host/xhci-plat.c
++++ b/drivers/usb/host/xhci-plat.c
+@@ -153,6 +153,21 @@ static const struct of_device_id usb_xhci_of_match[] = {
+ MODULE_DEVICE_TABLE(of, usb_xhci_of_match);
+ #endif
+ 
++static bool xhci_plat_is_orca(struct device *sysdev)
++{
++	struct device_node *np = sysdev->of_node;
++	bool ret = false;
++
++	if (!np || !of_device_is_compatible(np, "snps,dwc3"))
++		return false;
++	np = of_get_parent(np);
++	if (np) {
++		ret = of_device_is_compatible(np, "sprd,orca-dwc3");
++		of_node_put(np);
++	}
++	return ret;
++}
++
+ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const struct xhci_plat_priv *priv_match)
+ {
+ 	const struct hc_driver	*driver;
+@@ -164,6 +179,7 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	int			irq;
+ 	struct xhci_plat_priv	*priv = NULL;
+ 	const struct of_device_id *of_match;
++	bool orca;
+ 
+ 	if (usb_disabled())
+ 		return -ENODEV;
+@@ -177,6 +193,8 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (!sysdev)
+ 		sysdev = &pdev->dev;
+ 
++	orca = xhci_plat_is_orca(sysdev);
++
+ 	ret = dma_set_mask_and_coherent(sysdev, DMA_BIT_MASK(64));
+ 	if (ret)
+ 		return ret;
+@@ -206,6 +224,15 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 
+ 	xhci->allow_single_roothub = 1;
+ 
++	if (orca) {
++		dev_info(sysdev, "SY108X: step-b-skipall\n");
++		dev_info(sysdev, "SY108X: step-f-clk-reset-skipped\n");
++		hcd->skip_phy_initialization = 1;
++		xhci->imod_interval = 40000;
++		dev_info(sysdev, "SY108X: hcd ENTER irq=%d skip_phy=1\n", irq);
++		goto orca_skip_clk;
++	}
++
+ 	/*
+ 	 * Not all platforms have clks so it is not an error if the
+ 	 * clock do not exist.
+@@ -240,6 +267,7 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (ret)
+ 		goto disable_reg_clk;
+ 
++orca_skip_clk:
+ 	if (priv_match) {
+ 		priv = hcd_to_xhci_priv(hcd);
+ 		/* Just copy data for now */
+@@ -315,6 +343,9 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (ret)
+ 		goto disable_usb_phy;
+ 
++	if (orca)
++		dev_info(sysdev, "SY108X: usb_add_hcd OK\n");
++
+ 	if (!xhci_has_one_roothub(xhci)) {
+ 		xhci->shared_hcd = __usb_create_hcd(driver, sysdev, &pdev->dev,
+ 						    dev_name(&pdev->dev), hcd);
+@@ -361,6 +392,9 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	 */
+ 	pm_runtime_forbid(&pdev->dev);
+ 
++	if (orca)
++		dev_info(sysdev, "SY108X: probe done OK\n");
++
+ 	return 0;
+ 
+ 

@@ -1,0 +1,39 @@
+diff --git a/drivers/phy/sprd/phy-sprd-orca-usb.c b/drivers/phy/sprd/phy-sprd-orca-usb.c
+index 2802f2d..78f5cd1 100644
+--- a/drivers/phy/sprd/phy-sprd-orca-usb.c
++++ b/drivers/phy/sprd/phy-sprd-orca-usb.c
+@@ -422,16 +422,28 @@ static int orca_usb_exit(struct phy *phy)
+ static int orca_usb_set_mode(struct phy *phy, enum phy_mode mode, int submode)
+ {
+ 	struct orca_usb *usb = phy_get_drvdata(phy);
+-	int ret;
+-	/* No OTG role changes after a controller has acquired its fixed mode. */
++	const struct orca_usb_step *old;
++	unsigned int old_count;
++	int ret, i;
++
+ 	if (mode != PHY_MODE_USB_DEVICE && mode != PHY_MODE_USB_HOST)
+ 		return -EOPNOTSUPP;
+ 	mutex_lock(&orca_usb_shared_lock);
+-	if (!usb->active)
++	if (!usb->active) {
+ 		ret = -EIO;
+-	else if (usb->mode_set)
+-		ret = usb->mode == mode ? 0 : -EBUSY;
+-	else {
++	} else if (usb->mode_set && usb->mode == mode) {
++		ret = 0;
++	} else {
++		if (usb->mode_set) {
++			old = usb->mode == PHY_MODE_USB_HOST ?
++				usb->data->host : usb->data->device;
++			old_count = usb->mode == PHY_MODE_USB_HOST ?
++				usb->data->num_host : usb->data->num_device;
++			for (i = old_count - 1; i >= 0; i--)
++				regmap_update_bits(usb->map[old[i].bank],
++						   old[i].reg, old[i].mask,
++						   usb->mode_original[i]);
++		}
+ 		ret = orca_usb_apply(
+ 			usb,
+ 			mode == PHY_MODE_USB_HOST ? usb->data->host :

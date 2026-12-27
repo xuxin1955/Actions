@@ -1,0 +1,53 @@
+{
+  "sy108-usbmode": {
+    "description": "SY108 USB role switch",
+    "read": {
+      "file": {
+        "/usr/libexec/sy108-usbmode": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode status": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode defer host": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode defer device": [
+          "exec"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "file": {
+        "/usr/libexec/sy108-usbmode": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode status": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode defer host": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode defer device": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode set host": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode set device": [
+          "exec"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      }
+    }
+  }
+}
