@@ -1,5 +1,14 @@
 --- a/package/kernel/linux/modules/crypto.mk
 +++ b/package/kernel/linux/modules/crypto.mk
+@@ -345,7 +345,7 @@
+ 
+ define KernelPackage/crypto-ghash
+   TITLE:=GHASH digest CryptoAPI module
+-  DEPENDS:=+kmod-crypto-gf128 +kmod-crypto-hash
++  DEPENDS:=@!LINUX_7_4 +kmod-crypto-gf128 +kmod-crypto-hash
+   KCONFIG:= \
+ 	CONFIG_CRYPTO_GHASH \
+ 	CONFIG_CRYPTO_GHASH_ARM_CE \
 @@ -878,8 +878,10 @@
    TITLE:=SHA3 digest CryptoAPI module
    DEPENDS:=+kmod-crypto-hash
@@ -7,9 +16,22 @@
 -  FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko
 -  AUTOLOAD:=$(call AutoLoad,09,sha3_generic)
 +  FILES:= \
-+	$(LINUX_DIR)/crypto/sha3_generic.ko@lt7.3 \
-+	$(LINUX_DIR)/crypto/sha3.ko@ge7.3
-+  AUTOLOAD:=$(call AutoLoad,09,sha3_generic@lt7.3 sha3@ge7.3)
++	$(LINUX_DIR)/crypto/sha3.ko \
++	$(LINUX_DIR)/lib/crypto/libsha3.ko
++  AUTOLOAD:=$(call AutoLoad,09,sha3)
    $(call AddDepends/crypto)
  endef
  
+--- a/package/kernel/linux/modules/netdevices.mk
++++ b/package/kernel/linux/modules/netdevices.mk
+@@ -206,8 +206,8 @@
+ 	   CONFIG_PHYLIB_LEDS=y \
+ 	   CONFIG_MDIO_BUS
+   FILES:=$(LINUX_DIR)/drivers/net/phy/libphy.ko \
+-    $(LINUX_DIR)/drivers/net/phy/mdio-bus.ko
+-  AUTOLOAD:=$(call AutoLoad,15,libphy mdio-bus,1)
++    $(LINUX_DIR)/drivers/net/phy/mdio_bus.ko
++  AUTOLOAD:=$(call AutoLoad,15,libphy mdio_bus,1)
+ endef
+ 
+ define KernelPackage/libphy/description
