@@ -1,0 +1,15 @@
+--- a/package/kernel/linux/modules/crypto.mk
++++ b/package/kernel/linux/modules/crypto.mk
+@@ -878,8 +878,10 @@
+   TITLE:=SHA3 digest CryptoAPI module
+   DEPENDS:=+kmod-crypto-hash
+   KCONFIG:= CONFIG_CRYPTO_SHA3
+-  FILES:=$(LINUX_DIR)/crypto/sha3_generic.ko
+-  AUTOLOAD:=$(call AutoLoad,09,sha3_generic)
++  FILES:= \
++	$(LINUX_DIR)/crypto/sha3_generic.ko@lt7.3 \
++	$(LINUX_DIR)/crypto/sha3.ko@ge7.3
++  AUTOLOAD:=$(call AutoLoad,09,sha3_generic@lt7.3 sha3@ge7.3)
+   $(call AddDepends/crypto)
+ endef
+ 

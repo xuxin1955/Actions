@@ -14,6 +14,11 @@ patch -p1 --forward < "$GITHUB_WORKSPACE/scripts/sy108/patches/040-sysupgrade-pr
 	exit 1
 }
 
+patch -p1 --forward --fuzz=0 < "$GITHUB_WORKSPACE/scripts/sy108/patches/060-crypto-sha3-kernel-7.4.patch" || {
+	echo "::error::060-crypto-sha3-kernel-7.4.patch failed to apply: upstream crypto.mk has drifted; re-sync scripts/sy108/patches/060-crypto-sha3-kernel-7.4.patch"
+	exit 1
+}
+
 chmod 755 package/base-files/files/sbin/sysupgrade
 
 ls target/linux/sprd/Makefile \
