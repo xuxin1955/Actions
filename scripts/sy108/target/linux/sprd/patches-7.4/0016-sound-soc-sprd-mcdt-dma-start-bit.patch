@@ -1,0 +1,342 @@
+diff --git a/sound/soc/sprd/sprd-mcdt.c b/sound/soc/sprd/sprd-mcdt.c
+--- a/sound/soc/sprd/sprd-mcdt.c
++++ b/sound/soc/sprd/sprd-mcdt.c
+@@ -2,14 +2,17 @@
+ // Copyright (C) 2019 Spreadtrum Communications Inc.
+ 
+ #include <linux/clk.h>
++#include <linux/delay.h>
+ #include <linux/errno.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/kernel.h>
++#include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/regmap.h>
+ #include <linux/spinlock.h>
+ 
+ #include "sprd-mcdt.h"
+@@ -20,6 +23,7 @@
+ #define MCDT_DAC0_WTMK		0x60
+ #define MCDT_ADC0_WTMK		0x88
+ #define MCDT_DMA_EN		0xb0
++#define MCDT_DMA_EN_BIT		BIT(12)
+ 
+ #define MCDT_INT_EN0		0xb4
+ #define MCDT_INT_EN1		0xb8
+@@ -109,6 +113,7 @@
+ struct sprd_mcdt_dev {
+ 	struct device *dev;
+ 	struct clk *clk;
++	struct regmap *agcp_ahb;
+ 	u32 ap_offset;
+ 	void __iomem *base;
+ 	spinlock_t lock;
+@@ -158,7 +163,9 @@
+ 	u32 shift = MCDT_DAC_DMA_SHIFT + channel;
+ 
+ 	if (enable)
+-		sprd_mcdt_update(mcdt, MCDT_DMA_EN, BIT(shift), BIT(shift));
++		sprd_mcdt_update(mcdt, MCDT_DMA_EN,
++				 BIT(shift) | MCDT_DMA_EN_BIT,
++				 BIT(shift) | MCDT_DMA_EN_BIT);
+ 	else
+ 		sprd_mcdt_update(mcdt, MCDT_DMA_EN, 0, BIT(shift));
+ }
+@@ -167,7 +174,9 @@
+ 				     bool enable)
+ {
+ 	if (enable)
+-		sprd_mcdt_update(mcdt, MCDT_DMA_EN, BIT(channel), BIT(channel));
++		sprd_mcdt_update(mcdt, MCDT_DMA_EN,
++				 BIT(channel) | MCDT_DMA_EN_BIT,
++				 BIT(channel) | MCDT_DMA_EN_BIT);
+ 	else
+ 		sprd_mcdt_update(mcdt, MCDT_DMA_EN, 0, BIT(channel));
+ }
+@@ -388,16 +397,43 @@
+ 	return !!(readl_relaxed(mcdt->base + reg) & BIT(shift));
+ }
+ 
++static int sprd_mcdt_clock_ready(struct sprd_mcdt_dev *mcdt)
++{
++	u32 value;
++	int ret;
++
++	if (!mcdt->agcp_ahb)
++		return 0;
++	ret = regmap_read(mcdt->agcp_ahb, 0, &value);
++	if (ret)
++		return ret;
++	if (!(value & BIT(12))) {
++		ret = regmap_update_bits(mcdt->agcp_ahb, 0, BIT(12), BIT(12));
++		if (!ret)
++			ret = regmap_read(mcdt->agcp_ahb, 0, &value);
++		if (ret || !(value & BIT(12)))
++			return -EHOSTDOWN;
++	}
++	return 0;
++}
++
+ static void sprd_mcdt_dac_fifo_clear(struct sprd_mcdt_dev *mcdt, u8 channel)
+ {
+-	sprd_mcdt_update(mcdt, MCDT_FIFO_CLR, BIT(channel), BIT(channel));
++	u32 value = readl_relaxed(mcdt->base + MCDT_FIFO_CLR);
++
++	writel_relaxed(value | BIT(channel), mcdt->base + MCDT_FIFO_CLR);
++	udelay(1);
++	writel_relaxed(value & ~BIT(channel), mcdt->base + MCDT_FIFO_CLR);
+ }
+ 
+ static void sprd_mcdt_adc_fifo_clear(struct sprd_mcdt_dev *mcdt, u8 channel)
+ {
+ 	u32 shift = MCDT_ADC_FIFO_SHIFT + channel;
+-
+-	sprd_mcdt_update(mcdt, MCDT_FIFO_CLR, BIT(shift), BIT(shift));
++	u32 value = readl_relaxed(mcdt->base + MCDT_FIFO_CLR);
++
++	writel_relaxed(value | BIT(shift), mcdt->base + MCDT_FIFO_CLR);
++	udelay(1);
++	writel_relaxed(value & ~BIT(shift), mcdt->base + MCDT_FIFO_CLR);
+ }
+ 
+ static u32 sprd_mcdt_dac_fifo_avail(struct sprd_mcdt_dev *mcdt, u8 channel)
+@@ -567,11 +603,17 @@
+  *
+  * Returns 0 on success, or an appropriate error code on failure.
+  */
+-int sprd_mcdt_chan_write(struct sprd_mcdt_chan *chan, char *tx_buf, u32 size)
++int sprd_mcdt_chan_write_partial(struct sprd_mcdt_chan *chan, char *tx_buf,
++				 u32 size)
+ {
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+ 	int avail, i = 0, words = size / 4;
+ 	u32 *buf = (u32 *)tx_buf;
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
++	if (ret)
++		return ret;
+ 
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+@@ -580,23 +622,42 @@
+ 			"Can not write data when DMA mode enabled\n");
+ 		return -EINVAL;
+ 	}
++	if (chan->type == SPRD_MCDT_DAC_CHAN && !chan->started) {
++		sprd_mcdt_dac_fifo_clear(mcdt, chan->id);
++		sprd_mcdt_dac_set_watermark(mcdt, chan->id,
++					    MCDT_FIFO_LENGTH - 1, 320);
++		if (chan->id <= SPRD_MCDT_DMA_CH4) {
++			sprd_mcdt_dac_dma_chn_select(mcdt, chan->id,
++						    (enum sprd_mcdt_dma_chan)chan->id);
++			sprd_mcdt_dac_dma_ack_select(mcdt, chan->id,
++						    (enum sprd_mcdt_dma_chan)chan->id);
++		}
++		sprd_mcdt_dac_dma_enable(mcdt, chan->id, true);
++		chan->started = true;
++	}
+ 
+ 	if (sprd_mcdt_chan_fifo_sts(mcdt, chan->id, MCDT_DAC_FIFO_REAL_FULL)) {
+-		dev_err(mcdt->dev, "Channel fifo is full now\n");
++		dev_dbg(mcdt->dev, "Channel fifo is full now\n");
+ 		return -EBUSY;
+ 	}
+ 
+ 	avail = sprd_mcdt_dac_fifo_avail(mcdt, chan->id);
+-	if (size > avail) {
+-		dev_err(mcdt->dev,
+-			"Data size is larger than the available fifo size\n");
++	words = min_t(u32, words, avail / 4);
++	if (!words)
+ 		return -EBUSY;
+-	}
+ 
+ 	while (i++ < words)
+ 		sprd_mcdt_dac_write_fifo(mcdt, chan->id, *buf++);
+ 
+-	return 0;
++	return words * 4;
++}
++EXPORT_SYMBOL_GPL(sprd_mcdt_chan_write_partial);
++
++int sprd_mcdt_chan_write(struct sprd_mcdt_chan *chan, char *tx_buf, u32 size)
++{
++	int ret = sprd_mcdt_chan_write_partial(chan, tx_buf, size);
++
++	return ret < 0 ? ret : 0;
+ }
+ EXPORT_SYMBOL_GPL(sprd_mcdt_chan_write);
+ 
+@@ -618,6 +679,11 @@
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+ 	int i = 0, avail, words = size / 4;
+ 	u32 *buf = (u32 *)rx_buf;
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
++	if (ret)
++		return ret;
+ 
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+@@ -627,7 +693,7 @@
+ 	}
+ 
+ 	if (sprd_mcdt_chan_fifo_sts(mcdt, chan->id, MCDT_ADC_FIFO_REAL_EMPTY)) {
+-		dev_err(mcdt->dev, "Channel fifo is empty\n");
++		dev_dbg(mcdt->dev, "Channel fifo is empty\n");
+ 		return -EBUSY;
+ 	}
+ 
+@@ -664,7 +730,11 @@
+ 			      struct sprd_mcdt_chan_callback *cb)
+ {
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+-	int ret = 0;
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
++	if (ret)
++		return ret;
+ 
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+@@ -713,11 +783,17 @@
+ void sprd_mcdt_chan_int_disable(struct sprd_mcdt_chan *chan)
+ {
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+-
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+ 	if (!chan->int_enable)
+ 		return;
++	if (ret) {
++		chan->int_enable = false;
++		return;
++	}
+ 
+ 
+ 	switch (chan->type) {
+@@ -760,7 +836,11 @@
+ 			      u32 water_mark)
+ {
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+-	int ret = 0;
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
++	if (ret)
++		return ret;
+ 
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+@@ -801,6 +881,28 @@
+ }
+ EXPORT_SYMBOL_GPL(sprd_mcdt_chan_dma_enable);
+ 
++int sprd_mcdt_chan_dma_start(struct sprd_mcdt_chan *chan)
++{
++	struct sprd_mcdt_dev *mcdt = chan->mcdt;
++
++	guard(spinlock_irqsave)(&mcdt->lock);
++
++	if (!chan->dma_enable)
++		return -EINVAL;
++	switch (chan->type) {
++	case SPRD_MCDT_ADC_CHAN:
++		sprd_mcdt_adc_dma_enable(mcdt, chan->id, true);
++		break;
++	case SPRD_MCDT_DAC_CHAN:
++		sprd_mcdt_dac_dma_enable(mcdt, chan->id, true);
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++EXPORT_SYMBOL_GPL(sprd_mcdt_chan_dma_start);
++
+ /**
+  * sprd_mcdt_chan_dma_disable - disable the DMA mode for the MCDT channel
+  * @chan: the MCDT channel
+@@ -808,11 +910,17 @@
+ void sprd_mcdt_chan_dma_disable(struct sprd_mcdt_chan *chan)
+ {
+ 	struct sprd_mcdt_dev *mcdt = chan->mcdt;
+-
++	int ret;
++
++	ret = sprd_mcdt_clock_ready(mcdt);
+ 	guard(spinlock_irqsave)(&mcdt->lock);
+ 
+ 	if (!chan->dma_enable)
+ 		return;
++	if (ret) {
++		chan->dma_enable = false;
++		return;
++	}
+ 
+ 	switch (chan->type) {
+ 	case SPRD_MCDT_ADC_CHAN:
+@@ -931,6 +1039,13 @@
+ 	mcdt->clk = devm_clk_get_optional(&pdev->dev, NULL);
+ 	if (IS_ERR(mcdt->clk))
+ 		return dev_err_probe(&pdev->dev, PTR_ERR(mcdt->clk), "MCDT clock\n");
++	if (of_find_property(pdev->dev.of_node, "sprd,syscon-agcp-ahb", NULL)) {
++		mcdt->agcp_ahb = syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
++								"sprd,syscon-agcp-ahb");
++		if (IS_ERR(mcdt->agcp_ahb))
++			return dev_err_probe(&pdev->dev, PTR_ERR(mcdt->agcp_ahb),
++					     "AGCP AHB syscon\n");
++	}
+ 	if (of_device_is_compatible(pdev->dev.of_node, "sprd,roc1-mcdt"))
+ 		of_property_read_u32(pdev->dev.of_node, "sprd,ap-addr-offset", &mcdt->ap_offset);
+ 	mcdt->dev = &pdev->dev;
+diff --git a/sound/soc/sprd/sprd-mcdt.h b/sound/soc/sprd/sprd-mcdt.h
+--- a/sound/soc/sprd/sprd-mcdt.h
++++ b/sound/soc/sprd/sprd-mcdt.h
+@@ -45,6 +45,7 @@
+ 	struct sprd_mcdt_chan_callback *cb;
+ 	bool dma_enable;
+ 	bool int_enable;
++	bool started;
+ 	struct list_head list;
+ };
+ 
+@@ -54,6 +55,8 @@
+ void sprd_mcdt_free_chan(struct sprd_mcdt_chan *chan);
+ 
+ int sprd_mcdt_chan_write(struct sprd_mcdt_chan *chan, char *tx_buf, u32 size);
++int sprd_mcdt_chan_write_partial(struct sprd_mcdt_chan *chan, char *tx_buf,
++				 u32 size);
+ int sprd_mcdt_chan_read(struct sprd_mcdt_chan *chan, char *rx_buf, u32 size);
+ int sprd_mcdt_chan_int_enable(struct sprd_mcdt_chan *chan, u32 water_mark,
+ 			      struct sprd_mcdt_chan_callback *cb);
+@@ -61,6 +64,7 @@
+ 
+ int sprd_mcdt_chan_dma_enable(struct sprd_mcdt_chan *chan,
+ 			      enum sprd_mcdt_dma_chan dma_chan, u32 water_mark);
++int sprd_mcdt_chan_dma_start(struct sprd_mcdt_chan *chan);
+ void sprd_mcdt_chan_dma_disable(struct sprd_mcdt_chan *chan);
+ 
+ #else
+@@ -99,6 +103,11 @@
+ 	return -EINVAL;
+ }
+ 
++int sprd_mcdt_chan_dma_start(struct sprd_mcdt_chan *chan)
++{
++	return -EINVAL;
++}
++
+ void sprd_mcdt_chan_dma_disable(struct sprd_mcdt_chan *chan)
+ { }
+ 

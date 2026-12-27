@@ -1,0 +1,312 @@
+#!/bin/sh
+# =============================================================================
+# router3d-data —— SY108 版（移植自 mwrt 的 /www/cgi-bin/router3d-data）
+#
+# 免鉴权只读状态端点，放在 /www/cgi-bin/ 下，需可执行位。
+# 只读 /proc /sys 与 ip 命令，绝不调 ubus/AT —— 首页每 1.8 秒轮询一次，
+# 热路径上任何 fork 都会累积。
+#
+# 与 mwrt 原版的差异（SY108 是 5G 通信壳，不是 MTK 路由器）：
+#   1. 没有物理 GMAC 网口，原版靠 OF_NAME=mac + phydev 过滤 eth* 的逻辑不适用。
+#      SY108 只有两个接口：wwan0(蜂窝数据, WAN) 与 br-usb(USB gadget 管理口, LAN)。
+#   2. 没有 /etc/config/network，网络是运行时由 netifd 建的，不能用 uci 查。
+#   3. 没有 mwrt-usbinfo / mwrt-clients 这类私有脚本，USB 与在线设备自己算。
+#   4. 无 HNAT（MTK 特性）、无 conntrack 用户态工具；conns 改读内核计数
+#      /proc/sys/net/netfilter/nf_conntrack_count（读不到再数 /proc/net/nf_conntrack）。
+#   5. 机型固定 TR3000（3D 图先用 TR3000 的，后续换 SY108 实物图）。
+#
+# 输出与 mwrt 原版字段保持同名同类型，前端 JS 无需改动。
+# =============================================================================
+printf 'Content-type: application/json\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf '\r\n'
+
+# --- helpers ---------------------------------------------------------------
+rd() { cat "$1" 2>/dev/null; }
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+is_num() { case "$1" in ''|*[!0-9]*) return 1;; *) return 0;; esac; }
+
+# --- identity --------------------------------------------------------------
+# 机型固定 TR3000：用户决定 3D 整机图先沿用 TR3000 的 tr3000.png，
+# dev_model 必须与 index.ut 里的常量一致，否则前端 IMG 表会取错图。
+MODEL="TR3000"
+BOARD=$(rd /proc/device-tree/model)
+[ -n "$BOARD" ] || BOARD="SY108 (UDX710)"
+
+UPTIME=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+is_num "$UPTIME" || UPTIME=0
+
+FW=$(sed -n "s/^DISTRIB_DESCRIPTION='\(.*\)'/\1/p" /etc/openwrt_release 2>/dev/null)
+[ -n "$FW" ] || FW=$(rd /etc/openwrt_version)
+
+# --- cpu (load + cores) ----------------------------------------------------
+NCPU=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+is_num "$NCPU" || NCPU=1
+[ "$NCPU" -gt 0 ] 2>/dev/null || NCPU=1
+LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
+case "$LOAD1" in ''|*[!0-9.]*) LOAD1=0 ;; esac
+# CPU 频率：展锐平台走 cpufreq scaling_cur_freq，单位 kHz -> MHz
+CPUMHZ=0
+for f in /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq; do
+	if [ -r "$f" ]; then
+		CPUMHZ=$(( $(cat "$f" 2>/dev/null) / 1000 ))
+		break
+	fi
+done
+is_num "$CPUMHZ" || CPUMHZ=0
+
+# --- memory (KB) -----------------------------------------------------------
+meminfo_kb() { sed -n "s/^$1:[[:space:]]*\([0-9]*\).*/\1/p" /proc/meminfo 2>/dev/null; }
+MEM_TOTAL=$(meminfo_kb MemTotal); is_num "$MEM_TOTAL" || MEM_TOTAL=0
+MEM_AVAIL=$(meminfo_kb MemAvailable); is_num "$MEM_AVAIL" || MEM_AVAIL=0
+MEM_FREE=$(meminfo_kb MemFree); is_num "$MEM_FREE" || MEM_FREE=0
+SWAP_TOTAL=$(meminfo_kb SwapTotal); is_num "$SWAP_TOTAL" || SWAP_TOTAL=0
+SWAP_FREE=$(meminfo_kb SwapFree); is_num "$SWAP_FREE" || SWAP_FREE=0
+
+# --- temperature (max thermal zone, °C) ------------------------------------
+# 只读 /sys/class/thermal，不查 ubus：热路径上 ubus call 要走 rpcd，
+# 每 1.8 秒一次不划算。udx.status 里的 thermal 也是从这个目录组装的。
+TEMP=0
+for z in /sys/class/thermal/thermal_zone*/temp; do
+	[ -r "$z" ] || continue
+	v=$(cat "$z" 2>/dev/null); is_num "$v" || continue
+	[ "$v" -gt 1000 ] && v=$(( v / 1000 ))
+	[ "$v" -gt "$TEMP" ] && TEMP=$v
+done
+
+# --- storage (overlay, KB) -------------------------------------------------
+# 用 stat -f 取 overlay 的块数/可用块数/块大小，统一折算成 KB。
+# 真机（2026-11-15 采集）上 /overlay 不存在 → 全 0，前端存储卡变成 0B/0B。
+# 兜底：stat 拿不到就用 df -k / （squashfs+overlay 布局下 / 就是可写层视图）。
+STOR_TOTAL=0; STOR_FREE=0
+if [ -d /overlay ]; then
+	SZ=$(stat -f -c '%S' /overlay 2>/dev/null); is_num "$SZ" || SZ=1024
+	[ "$SZ" -lt 1024 ] && SZ=1024
+	BLK=$(stat -f -c '%b' /overlay 2>/dev/null); is_num "$BLK" || BLK=0
+	AVA=$(stat -f -c '%f' /overlay 2>/dev/null); is_num "$AVA" || AVA=0
+	STOR_TOTAL=$(( BLK * SZ / 1024 ))
+	STOR_FREE=$(( AVA * SZ / 1024 ))
+fi
+if [ "$STOR_TOTAL" -le 0 ] 2>/dev/null; then
+	DL=$(df -k / 2>/dev/null | tail -n 1)
+	set -- $DL
+	case "$2" in ''|*[!0-9]*) ;; *)
+		case "$3" in ''|*[!0-9]*) ;; *)
+			STOR_TOTAL=$2
+			STOR_FREE=$(( $2 - $3 ))
+		;; esac
+	;; esac
+fi
+STOR_USED=$(( STOR_TOTAL - STOR_FREE ))
+[ "$STOR_USED" -ge 0 ] || STOR_USED=0
+
+# --- ports (SY108: wwan0 = WAN cellular, br-usb = LAN management) ----------
+# 原版按 eth* + phydev 过滤物理网口；SY108 没有物理 GMAC，只有这两个逻辑口，
+# 直接枚举，role 按名字判定。
+port_json=""
+add_port() {
+	dev="/sys/class/net/$1"
+	[ -d "$dev" ] || return 0
+	car=$(rd "$dev/carrier"); [ "$car" = "1" ] || car=0
+	spd=$(rd "$dev/speed"); is_num "$spd" || spd=-1
+	[ "$car" = "1" ] || spd=-1
+	up=$(rd "$dev/operstate"); [ "$up" = "up" ] && upv=1 || upv=0
+	cnt=$(rd "$dev/carrier_up_count"); is_num "$cnt" || cnt=0
+	prx=$(rd "$dev/statistics/rx_bytes"); is_num "$prx" || prx=0
+	ptx=$(rd "$dev/statistics/tx_bytes"); is_num "$ptx" || ptx=0
+	dup=""; [ "$car" = "1" ] && dup=$(rd "$dev/duplex")
+	mac=$(rd "$dev/address")
+	[ -n "$port_json" ] && port_json="$port_json,"
+	port_json="$port_json{\"id\":\"$1\",\"role\":\"$2\",\"carrier\":$car,\"speed\":$spd,\"up\":$upv,\"cnt\":$cnt,\"rx\":$prx,\"tx\":$ptx,\"dup\":\"$(json_str "$dup")\",\"mac\":\"$(json_str "$mac")\"}"
+}
+add_port wwan0 WAN
+add_port br-usb LAN
+
+# --- usb (外接 USB 设备, 只读 sysfs) ----------------------------------------
+# main 线 USB 口跑 gadget 模式，列表为空；wifi-host 线插 MT7921AU 时能看到。
+usb_json=""; HASMOD=0
+for d in /sys/bus/usb/devices/[0-9]*-*; do
+	[ -d "$d" ] || continue
+	uv=$(rd "$d/idVendor"); up=$(rd "$d/idProduct")
+	[ -n "$uv" ] || continue
+	umfr=$(rd "$d/manufacturer"); uname=$(rd "$d/product")
+	us=$(rd "$d/speed"); case "$us" in ''|*[!0-9.]*) us=0 ;; esac
+	us=${us%%.*}
+	is_num "$us" || us=0
+	# 类型判型：先看接口驱动名 —— RTL8153B=r8152 / AX88179=ax88179_178a /
+	# CDC-NCM=cdc_ncm / CDC-ECM=cdc_ether / ASIX=asix / RNDIS=rndis_host；
+	# 再看存储/声卡/HID/摄像头；最后才退回 generic。原来只认 MT7921AU，
+	# 插普通 USB 网卡会被当成 generic「USB 设备」，前端看不出是网卡。
+	ut="generic"; drv=""
+	for idir in "$d":*; do
+		[ -d "$idir" ] || continue
+		lnk=$(readlink "$idir/driver" 2>/dev/null) || continue
+		drv=${lnk##*/}
+		break
+	done
+	case "$drv" in
+		r8152|ax88179_178a|cdc_ncm|cdc_ether|asix|rndis_host) ut="nic" ;;
+		usb-storage|uas) ut="storage" ;;
+		snd-usb-audio) ut="audio" ;;
+		usbhid) ut="hid" ;;
+		uvcvideo) ut="video" ;;
+	esac
+	if [ "$uv" = "0e8d" ] && [ "$up" = "7961" ]; then ut="nic"; fi
+	usb_x=""
+	if [ "$ut" = "nic" ]; then
+		udev=""
+		for nd in "$d":*/net/*; do [ -e "$nd" ] && { udev=${nd##*/}; break; }; done
+		[ -n "$uname" ] || uname=$umfr
+		usb_x=",\"dev\":\"$(json_str "$udev")\",\"role\":\"\""
+	fi
+	[ -n "$usb_json" ] && usb_json="$usb_json,"
+	usb_json="$usb_json{\"bus\":\"$(json_str "${d##*/}")\",\"vid\":\"$(json_str "$uv")\",\"pid\":\"$(json_str "$up")\",\"speed\":$us,\"type\":\"$(json_str "$ut")\",\"mb\":0,\"sub\":0,\"mfr\":\"$(json_str "$umfr")\",\"name\":\"$(json_str "$uname")\"$usb_x}"
+done
+
+# --- wan ip (effective default-route source addr, no AT) ------------------
+TRDEV=$(ip -4 route get 8.8.8.8 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+WANIP=""; WANPFX=""
+if [ -n "$TRDEV" ]; then
+	WANIP=$(ip -4 -o addr show dev "$TRDEV" scope global 2>/dev/null | sed -n 's/.* inet \([^ ]*\)\/.*/\1/p' | head -1)
+	WANPFX=$(ip -4 -o addr show dev "$TRDEV" scope global 2>/dev/null | sed -n 's/.* inet [^ ]*\/\([0-9]*\).*/\1/p' | head -1)
+fi
+# SY108 主业是蜂窝：出口不是 br-usb 就按蜂窝算
+if [ -n "$TRDEV" ] && [ "$TRDEV" != "br-usb" ]; then
+	WANPROTO="cellular"
+else
+	WANPROTO="dhcp"
+fi
+WANADDR="$TRDEV"
+LANIP=$(ip -4 -o addr show dev br-usb scope global 2>/dev/null | sed -n 's/.* inet \([^ ]*\)\/.*/\1/p' | head -1)
+LANPFX=$(ip -4 -o addr show dev br-usb scope global 2>/dev/null | sed -n 's/.* inet [^ ]*\/\([0-9]*\).*/\1/p' | head -1)
+WANGW=$(ip -4 route show default 2>/dev/null | sed -n 's/.*via \([^ ]*\).*/\1/p' | head -1)
+
+# --- latency (设备侧 IPv4/IPv6, 来自 udx-deviced) ---------------------------
+# 首页「接口与外设」那张卡原来显示 WAN/LAN 速率，SY108 没有以太网 PHY，两个口
+# 的 /sys/class/net/*/speed 恒为 -1，界面上就是 WAN -1M / LAN -1M。改成设备侧
+# 延时（与「数据看板」同一份数据）。
+#
+# 不在这里 ping：本脚本每 1.8 秒被轮询一次，阻塞的网络探测会把整页拖慢。
+# udx-deviced 已经用 ping -I wwan0 打 223.5.5.5 / 2400:3200::1，30 秒一轮写
+# /run/udx-device-latency.json，这里只读结果。
+#
+# 采样只有在有人调 udx.status 时才会推进（数据看板会调，首页不会），所以过期时
+# 在后台补一次 —— 30 秒内只补一次，且全程重定向，不占 CGI 的输出管道。
+LATF=/run/udx-device-latency.json
+LATV4=-1; LATV6=-1; LATAT=0
+if [ -r "$LATF" ]; then
+	LATV4=$(sed -n 's/.*"ipv4_ms":\([0-9][0-9.]*\).*/\1/p' "$LATF" 2>/dev/null)
+	LATV6=$(sed -n 's/.*"ipv6_ms":\([0-9][0-9.]*\).*/\1/p' "$LATF" 2>/dev/null)
+	LATAT=$(sed -n 's/.*"at":\([0-9][0-9]*\).*/\1/p' "$LATF" 2>/dev/null)
+fi
+# "ipv4_ms":null（探测失败）时 sed 不出东西，保持 -1
+for _v in LATV4 LATV6; do
+	eval "x=\$$_v"
+	case "$x" in ''|*[!0-9.]*) x=-1;; *) x=${x%%.*};; esac
+	eval "$_v=$x"
+done
+is_num "$LATAT" || LATAT=0
+NOW=$(date +%s 2>/dev/null); is_num "$NOW" || NOW=0
+# 超过 10 分钟没有新采样（蜂窝断了 / udx 没在跑）就别再拿旧数字充数
+if [ "$NOW" -gt 0 ] && [ $(( NOW - LATAT )) -ge 600 ]; then
+	LATV4=-1; LATV6=-1
+fi
+if [ "$NOW" -gt 0 ] && { [ "$LATAT" -le 0 ] || [ $(( NOW - LATAT )) -ge 60 ]; }; then
+	KICK=/tmp/.r3d-lat-kick
+	LAST=$(rd "$KICK"); is_num "$LAST" || LAST=0
+	if [ $(( NOW - LAST )) -ge 30 ]; then
+		printf '%s' "$NOW" > "$KICK"
+		( ubus call udx status >/dev/null 2>&1 ) >/dev/null 2>&1 </dev/null &
+	fi
+fi
+
+# --- wan traffic (累计收发字节) --------------------------------------------
+WD=${TRDEV:-wwan0}
+WRX=$(rd "/sys/class/net/$WD/statistics/rx_bytes"); is_num "$WRX" || WRX=0
+WTX=$(rd "/sys/class/net/$WD/statistics/tx_bytes"); is_num "$WTX" || WTX=0
+
+# --- egress (当前上网方式) -------------------------------------------------
+# 没有默认路由 = none；出口是 wwan0 = 蜂窝；是 USB 网卡 = 有线；是 br-usb = 管理口。
+if [ -z "$TRDEV" ]; then
+	EGK="none"
+elif [ "$TRDEV" = "wwan0" ]; then
+	EGK="cell"
+elif [ "$TRDEV" = "br-usb" ]; then
+	EGK="wired"
+else
+	EGK="wired"
+fi
+
+# --- online clients --------------------------------------------------------
+# DHCP 租约 + ARP 邻居(br-usb) 按 MAC 去重计数。只数租约会漏掉静态地址设备
+# ——本机 PC 走 USB 直连、可能没有租约（用户 2026-11-16 指出），ARP 补齐。
+# /proc/net/arp 列: IP  HW type  Flags  HW address  Mask  Device
+CLIENTS=$( ( awk '{print $2}' /tmp/dhcp.leases 2>/dev/null; \
+             awk '$6=="br-usb" && $3!="0x0" && $4 ~ /:/ {print tolower($4)}' /proc/net/arp 2>/dev/null ) \
+           | tr 'A-F' 'a-f' | sort -u | grep -c . )
+is_num "$CLIENTS" || CLIENTS=0
+
+# --- conntrack count -------------------------------------------------------
+# 盒子上没有 conntrack 用户态工具，但内核计数一直有：nf_conntrack_count 就是
+# 当前条目数。内核没开 NF_CONNTRACK_PROCFS 时退回数 /proc/net/nf_conntrack
+# 的非空行（没有该文件时 grep 报错、$? 非 0，照样兜底成 0）。
+CONNS=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)
+if ! is_num "$CONNS"; then
+	CONNS=$(grep -c . /proc/net/nf_conntrack 2>/dev/null)
+fi
+is_num "$CONNS" || CONNS=0
+
+# --- modem (no AT!) --------------------------------------------------------
+# 只报「有没有模组」，详细状态由 modem_ctrl 4 秒轮询提供。
+# 判据：wwan0 存在即认为有蜂窝模组（SY108 的数据口就是它）。
+HASMOD=0
+[ -d /sys/class/net/wwan0 ] && HASMOD=1
+
+# --- sanitize ---------------------------------------------------------------
+# 任何一个数值字段为空，都会让 JSON 变成 "key":, 从而整条响应非法，
+# 前端直接判定请求失败。这里统一兜底，宁可给 0 也不能留空。
+fixnum() { case "$1" in ''|*[!0-9.-]*) printf '0';; *) printf '%s' "$1";; esac; }
+UPTIME=$(fixnum "$UPTIME")
+LOAD1=$(fixnum "$LOAD1")
+NCPU=$(fixnum "$NCPU")
+CPUMHZ=$(fixnum "$CPUMHZ")
+MEM_TOTAL=$(fixnum "$MEM_TOTAL")
+MEM_AVAIL=$(fixnum "$MEM_AVAIL")
+MEM_FREE=$(fixnum "$MEM_FREE")
+SWAP_TOTAL=$(fixnum "$SWAP_TOTAL")
+SWAP_FREE=$(fixnum "$SWAP_FREE")
+TEMP=$(fixnum "$TEMP")
+STOR_TOTAL=$(fixnum "$STOR_TOTAL")
+STOR_USED=$(fixnum "$STOR_USED")
+STOR_FREE=$(fixnum "$STOR_FREE")
+CLIENTS=$(fixnum "$CLIENTS")
+CONNS=$(fixnum "$CONNS")
+WANPFX=$(fixnum "$WANPFX")
+LANPFX=$(fixnum "$LANPFX")
+WRX=$(fixnum "$WRX")
+WTX=$(fixnum "$WTX")
+HASMOD=$(fixnum "$HASMOD")
+[ "$NCPU" -gt 0 ] 2>/dev/null || NCPU=1
+
+# --- emit ------------------------------------------------------------------
+# 字段名必须与 mwrt 原版逐字一致，前端 mwrt-home.js 是按这些键名取值的：
+#   mem / temp / fw / kernel 一旦写成 memory / temperature / firmware，
+#   前端拿到 undefined，界面就显示 0% / -- / 读不到。
+# 原版还有 wifi / wlb / aplay 三个对象，SY108 没有对应硬件，给安全空值，
+# 但键必须在，否则前端访问 d.wifi.gen 之类会抛异常。
+WIFI_JSON='{"gen":"","ssid":"","bands":[]}'
+WLB_JSON='{"bridged":false,"associated":false,"ssid":"","band":"","signal":null,"primary_on":false}'
+APLAY='null'
+
+KERNEL=$(uname -r 2>/dev/null)
+[ -n "$KERNEL" ] || KERNEL="--"
+
+printf '{"model":"%s","board":"%s","fw":"%s","kernel":"%s","uptime":%s,"cpu":{"load1":%s,"ncpu":%s},"mem":{"total":%s,"avail":%s},"temp":%s,"storage":{"total":%s,"used":%s},"clients":%s,"conns":%s,"wan_ip":"%s","wan_pfx":%s,"lan_ip":"%s","lan_pfx":%s,"wan_rx":%s,"wan_tx":%s,"ports":[%s],"usb":[%s],"egress":{"dev":"%s","kind":"%s","gw":"%s"},"wan_proto":"%s","wan_addr":"%s","modem":{"present":%s,"modconf":"%s","sim_sel":"%s","csq":%s},"wifi":%s,"wlb":%s,"aplay":%s,"lat":{"v4":%s,"v6":%s,"at":%s}}\n' \
+	"$(json_str "$MODEL")" "$(json_str "$BOARD")" "$(json_str "$FW")" "$(json_str "$KERNEL")" "$UPTIME" \
+	"$LOAD1" "$NCPU" "$MEM_TOTAL" "$MEM_AVAIL" "$TEMP" "$STOR_TOTAL" "$STOR_USED" \
+	"$CLIENTS" "$CONNS" \
+	"$(json_str "$WANIP")" "$WANPFX" "$(json_str "$LANIP")" "$LANPFX" "$WRX" "$WTX" \
+	"$port_json" "$usb_json" \
+	"$(json_str "$TRDEV")" "$EGK" "$(json_str "$WANGW")" "$WANPROTO" "$(json_str "$WANADDR")" \
+	"$HASMOD" "" "" 99 \
+	"$WIFI_JSON" "$WLB_JSON" "$APLAY" "$LATV4" "$LATV6" "$LATAT"

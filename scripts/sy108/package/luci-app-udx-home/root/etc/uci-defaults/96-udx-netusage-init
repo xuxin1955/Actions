@@ -1,0 +1,18 @@
+#!/bin/sh
+# 流量统计的出厂默认值：只统计、不设上限、计费日 1 号。
+# 不写这个文件也能跑（udx-netusage 内部有兜底），但写出来的好处是
+# 用户第一次打开「设置上限」看到的是真实值而不是空框，
+# 而且 /etc/udx-netusage/ 目录先建好，后续写 state.json 不会因缺目录失败。
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+d=/etc/udx-netusage
+mkdir -p "$d"
+
+[ -f "$d/config.json" ] || cat > "$d/config.json" <<'EOF'
+{"limit_gb":0,"cycle_day":1}
+EOF
+
+# 目录跨 sysupgrade 的保留由本包的 lib/upgrade/keep.d/udx-netusage 负责
+# （列出 state.json / config.json 两个文件），这里只负责首次建目录和默认值。
+
+exit 0

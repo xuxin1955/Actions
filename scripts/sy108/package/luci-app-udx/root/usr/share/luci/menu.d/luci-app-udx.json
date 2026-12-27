@@ -35,6 +35,22 @@
    "path": "udx/sms"
   }
  },
+ "admin/udx/notify": {
+  "title": "Notification center",
+  "order": 35,
+  "action": {
+   "type": "view",
+   "path": "udx/notify"
+  }
+ },
+ "admin/udx/automation": {
+  "title": "Automation center",
+  "order": 36,
+  "action": {
+   "type": "view",
+   "path": "udx/automation"
+  }
+ },
  "admin/udx/at": {
   "title": "AT terminal and IMEI",
   "order": 40,

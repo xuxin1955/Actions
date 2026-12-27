@@ -729,3 +729,381 @@ msgstr "ADB 调试"
 
 msgid "Expose an Android ADB interface for debugging."
 msgstr "暴露一个 Android ADB 调试接口。"
+
+msgid "(none)"
+msgstr "（无）"
+
+msgid "@ mobiles"
+msgstr "被@的手机号"
+
+msgid "Access token"
+msgstr "Access Token"
+
+msgid "Account uid"
+msgstr "账号 UID"
+
+msgid "Agent id"
+msgstr "应用 AgentId"
+
+msgid "Always"
+msgstr "全部匹配"
+
+msgid "App key"
+msgstr "AppKey"
+
+msgid "App secret"
+msgstr "AppSecret"
+
+msgid "Automation"
+msgstr "自动化"
+
+msgid "Automation center"
+msgstr "自动化中心"
+
+msgid "Body template"
+msgstr "消息模板"
+
+msgid "Bot token"
+msgstr "Bot Token"
+
+msgid "Bound channel"
+msgstr "绑定通道"
+
+msgid "Channel"
+msgstr "通道"
+
+msgid "Channels"
+msgstr "通道"
+
+msgid "Chat id"
+msgstr "Chat ID"
+
+msgid "Clear log"
+msgstr "清空日志"
+
+msgid "Comma separated; empty matches everything"
+msgstr "逗号分隔；留空表示全部匹配"
+
+msgid "Contains"
+msgstr "包含"
+
+msgid "Conversation id"
+msgstr "会话 ID"
+
+msgid "Corp id"
+msgstr "企业 ID"
+
+msgid "Custom JSON body"
+msgstr "自定义 JSON 请求体"
+
+msgid "Days"
+msgstr "天"
+
+msgid "Delete channel"
+msgstr "删除通道"
+
+msgid "Delete rule"
+msgstr "删除规则"
+
+msgid "Delete task"
+msgstr "删除任务"
+
+msgid "Delivery log"
+msgstr "投递日志"
+
+msgid "Device key"
+msgstr "设备密钥"
+
+msgid "DingTalk app"
+msgstr "钉钉企业应用"
+
+msgid "DingTalk group bot"
+msgstr "钉钉群自定义机器人"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Display name"
+msgstr "显示名称"
+
+msgid "Does not contain"
+msgstr "不包含"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Equals"
+msgstr "等于"
+
+msgid "Event codes (system/automation)"
+msgstr "事件代码（系统/自动化）"
+
+msgid "Event type"
+msgstr "事件类型"
+
+msgid "Every"
+msgstr "间隔"
+
+msgid "Every %s %s"
+msgstr "每 %s %s"
+
+msgid "Extra headers (JSON)"
+msgstr "额外请求头（JSON）"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Feishu bot"
+msgstr "飞书机器人"
+
+msgid "Fixed schedule"
+msgstr "定点定时"
+
+msgid "Group"
+msgstr "分组"
+
+msgid "HMAC secret"
+msgstr "HMAC 签名密钥"
+
+msgid "HTTP method"
+msgstr "HTTP 方法"
+
+msgid "Hook token or URL"
+msgstr "Hook Token 或完整地址"
+
+msgid "Hours"
+msgstr "小时"
+
+msgid "Interval"
+msgstr "时间间隔"
+
+msgid "Level"
+msgstr "推送等级"
+
+msgid "Match field"
+msgstr "匹配字段"
+
+msgid "Match mode"
+msgstr "匹配方式"
+
+msgid "Match value"
+msgstr "匹配内容"
+
+msgid "Mention everyone"
+msgstr "@所有人"
+
+msgid "Message template"
+msgstr "内容模板"
+
+msgid "Minutes"
+msgstr "分钟"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "New channel"
+msgstr "新建通道"
+
+msgid "New rule"
+msgstr "新建规则"
+
+msgid "New task"
+msgstr "新建任务"
+
+msgid "No channel"
+msgstr "无通道"
+
+msgid "Notification center"
+msgstr "通知中心"
+
+msgid "Optional"
+msgstr "可选"
+
+msgid "Parameters"
+msgstr "参数"
+
+msgid "Parse mode"
+msgstr "解析模式"
+
+msgid "Quiet end"
+msgstr "免打扰结束"
+
+msgid "Quiet hours"
+msgstr "免打扰"
+
+msgid "Quiet start"
+msgstr "免打扰开始"
+
+msgid "Quiet weekdays"
+msgstr "免打扰星期"
+
+msgid "Random delay up to (s)"
+msgstr "随机延迟上限（秒）"
+
+msgid "Reboot delay (s)"
+msgstr "重启延迟（秒）"
+
+msgid "Reboot device"
+msgstr "重启设备"
+
+msgid "Recipients"
+msgstr "接收人"
+
+msgid "Restart baseband"
+msgstr "重启基带"
+
+msgid "Retry queued now"
+msgstr "立即重试队列"
+
+msgid "Retrying"
+msgstr "重试中"
+
+msgid "Robot key"
+msgstr "机器人 Key"
+
+msgid "Rule"
+msgstr "规则"
+
+msgid "Rule name"
+msgstr "规则名称"
+
+msgid "Rules"
+msgstr "规则"
+
+msgid "Run log"
+msgstr "任务"
+
+msgid "Run now"
+msgstr "立即执行"
+
+msgid "SMS"
+msgstr "短信"
+
+msgid "SMS relay"
+msgstr "短信转发"
+
+msgid "Save channel"
+msgstr "保存通道"
+
+msgid "Save rule"
+msgstr "保存规则"
+
+msgid "Save task"
+msgstr "保存任务"
+
+msgid "Second match field"
+msgstr "第二匹配字段"
+
+msgid "Second match mode"
+msgstr "第二匹配方式"
+
+msgid "Second match value"
+msgstr "第二匹配内容"
+
+msgid "Secret"
+msgstr "密钥"
+
+msgid "Section id (new only)"
+msgstr "配置段 ID（仅新建时填写）"
+
+msgid "Select an existing channel first"
+msgstr "请先选择一个已有通道"
+
+msgid "Select an existing rule first"
+msgstr "请先选择一个已有规则"
+
+msgid "Select an existing task first"
+msgstr "请先选择一个已有任务"
+
+msgid "Send SMS"
+msgstr "发送短信"
+
+msgid "Send retries"
+msgstr "发送重试次数"
+
+msgid "Send test"
+msgstr "发送测试"
+
+msgid "SendKey"
+msgstr "SendKey"
+
+msgid "Server URL"
+msgstr "服务器地址"
+
+msgid "Sign secret"
+msgstr "签名密钥"
+
+msgid "Sound"
+msgstr "铃声"
+
+msgid "State"
+msgstr "状态"
+
+msgid "Success"
+msgstr "成功"
+
+msgid "Summary"
+msgstr "摘要"
+
+msgid "System event"
+msgstr "系统事件"
+
+msgid "Target number"
+msgstr "目标号码"
+
+msgid "Task"
+msgstr "任务"
+
+msgid "Task failed"
+msgstr "任务执行失败"
+
+msgid "Task name"
+msgstr "任务名称"
+
+msgid "Tasks"
+msgstr "任务"
+
+msgid "Telegram bot"
+msgstr "Telegram 机器人"
+
+msgid "Test failed"
+msgstr "测试失败"
+
+msgid "Times"
+msgstr "触发时刻"
+
+msgid "Title template"
+msgstr "标题模板"
+
+msgid "Token"
+msgstr "令牌"
+
+msgid "Trigger"
+msgstr "触发机制"
+
+msgid "Unit"
+msgstr "单位"
+
+msgid "Unmatched"
+msgstr "未匹配规则"
+
+msgid "WeCom app"
+msgstr "企业微信应用消息"
+
+msgid "WeCom group bot"
+msgstr "企业微信群机器人"
+
+msgid "Webhook URL"
+msgstr "Webhook 地址"
+
+msgid "Weekdays"
+msgstr "生效星期"
+
+msgid "Quiet hours."
+msgstr "免打扰时段"
+
+msgid "Reboot ve task"
+msgstr "保存任务"

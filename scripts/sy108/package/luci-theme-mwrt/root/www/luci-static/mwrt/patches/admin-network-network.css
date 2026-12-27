@@ -1,0 +1,317 @@
+/* 网络 → 接口：把 LuCI 原生表格改造成卡片列表
+ *
+ * 这页原本几乎没有自己的样式，直接用 LuCI 的表格：整块高饱和的 zone 色块、
+ * 统计是一竖列纯文本、操作列被内联 min-width:363px 撑开，中间留一大片空白。
+ * 这里只做样式，不动 DOM（行结构、按钮、字段都由 LuCI 生成）。
+ *
+ * 作用域要点：LuCI 给「设备」标签页的行也用 cbi-network- 前缀命名
+ * （cbi-network-dev:wwan0、cbi-network-usbmgmt_device），按 id 前缀选会
+ * 把设备页一起套成三列卡片，列就对不上了。改用「行里有没有 _ifacestat
+ * 单元格」识别接口行。
+ *
+ * 两个坑：
+ * 1) 主题的 --px-* 设计变量只定义在 .udx-proxy-page 作用域里，这页取不到，
+ *    直接用会让 border / background 变成无效声明（元素上什么都看不到）。
+ *    所以这里按同样的取值另立一份 --nr-*，定义在根元素上
+ *    （本样式表只在这个页面挂载，不会外溢到别的页）。
+ * 2) 主题里表格相关规则普遍带 #maincontent 和 :not(#mwrt-nope) 提权 ——
+ *    后者是个"假 ID"，用来把优先级顶到 2 个 ID。不照写就压不住：
+ *    实测同一条规则里 display/padding 生效、border/background/border-radius
+ *    却全部被主题的 `.tr` 规则盖掉（哪怕加了 !important，因为权重仍低）。
+ *    补丁样式表是运行时最后插入的，同权重下靠后者胜出。
+ */
+
+:root:not(#mwrt-nope) {
+	--nr-acc: #0d9488;
+	--nr-acc-ink: #0f766e;
+	--nr-ink: var(--t1, #1f2937);
+	--nr-ink2: var(--t2, #5b6472);
+	--nr-line: color-mix(in srgb, var(--t2, #5b6472) 14%, transparent);
+	--nr-soft: color-mix(in srgb, var(--t2, #5b6472) 5%, transparent);
+	--nr-card: var(--background-color-high, #fff);
+}
+
+html[data-darkmode="true"] {
+	--nr-acc: #14b8a6;
+	--nr-acc-ink: #5eead4;
+	--nr-ink: #e7ecf3;
+	--nr-ink2: #9aa6b8;
+	--nr-line: rgba(255, 255, 255, .1);
+	--nr-soft: rgba(255, 255, 255, .04);
+	--nr-card: #1b202a;
+}
+
+/* tbody 去掉表格布局，行才能撑满成卡片 */
+#maincontent .cbi-section-tbody:has(> tr:has(> td[data-name="_ifacestat"])) {
+	display: block;
+}
+
+/* ---------- 行 → 卡片 ---------- */
+/* 用 flex 而不是固定三列网格：网格的 1fr 会让位给「172px 左列 + 229px 操作列」，
+ * 在 760~1050px 这段宽度下统计列会被压成 0 宽（实测 statW: 780px→0、860px→10px），
+ * 卡片里只剩左边那块，看着就像没居中。flex 换行会自动挑一个能放下的排法。 */
+#maincontent tr.tr.cbi-section-table-row:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) {
+	display: flex;
+	flex-wrap: wrap;
+	/* 顶部对齐：统计行数多的时候，居中会让左列那块浮在中间、上下都是空白 */
+	align-items: flex-start;
+	column-gap: 20px;
+	row-gap: 10px;
+	padding: 14px 16px;
+	margin-bottom: 10px;
+	border: 1px solid var(--nr-line) !important;
+	border-radius: 14px !important;
+	background: var(--nr-card) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+	transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+#maincontent tr.tr.cbi-section-table-row:has(> td[data-name="_ifacestat"]):not(#mwrt-nope):hover {
+	border-color: color-mix(in srgb, var(--nr-acc) 34%, transparent) !important;
+	box-shadow: 0 3px 12px rgba(15, 23, 42, .07);
+}
+
+/* LuCI 会给单元格写内联 width（实测统计列 447px，而网格轨道有 600px），
+ * 结果内容只占左边一截，右边留一大片空白。这里统一放开，让单元格铺满轨道。 */
+#maincontent tr.tr.cbi-section-table-row:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td {
+	display: block;
+	width: auto !important;
+	max-width: none !important;
+	padding: 0;
+	border: 0;
+	text-align: left;
+}
+
+/* 左列定宽、统计列可伸缩、操作列靠右且不压缩 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td[data-name="_ifacebox"] {
+	flex: 0 0 168px;
+	min-width: 0;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td[data-name="_ifacestat"] {
+	flex: 1 1 240px;
+	min-width: 0;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td.cbi-section-actions {
+	flex: 0 0 auto;
+	margin-left: auto;
+}
+
+/* ---------- 左列：接口身份 ---------- */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox {
+	/* 主题这里默认 inline-flex，宽度跟着内容走：标题块比内容块窄，看起来就"歪" */
+	display: block;
+	width: 100%;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-head,
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+/* 色块降饱和：只留左侧 3px 强调条 + 淡淡底色，zone 颜色仍然可辨识 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-head {
+	background: color-mix(in srgb, rgb(var(--zone-color-rgb)) 15%, transparent) !important;
+	color: var(--nr-ink) !important;
+	border-left: 3px solid rgb(var(--zone-color-rgb));
+	border-radius: 9px;
+	padding: 6px 10px 6px 9px;
+	/* 左列只有接口名和一行设备名，靠左会显得空；跟 LuCI 原本一样居中 */
+	text-align: center;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-head strong {
+	font-size: 13.5px;
+	font-weight: 650;
+	letter-spacing: .01em;
+}
+
+/* 图标、子设备、设备名排成一行：原来中间有个 <br>，把左列撑成一块空卡片 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body {
+	display: flex;
+	flex-direction: row !important;	/* 主题把它设成 column，不加 !important 会继续竖排 */
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 2px 6px;
+	padding: 8px 2px 0;
+	line-height: 1.4;
+	text-align: center;
+}
+
+/* 图标外层容器默认是行内块，不改成 inline-flex 会和设备名挤成两行 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body > .cbi-tooltip-container {
+	display: inline-flex;
+	align-items: center;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body > br {
+	display: none;
+}
+
+/* 桥接接口这里会多渲染一出 " (子设备图标)"，括号和第二个图标挤在设备名前面，
+ * 子设备在「设备」标签页里本来就有，这里收掉，只留主图标 + 设备名。 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body > span:not(.cbi-tooltip-container) {
+	display: none !important;
+}
+
+/* 图标上的悬停气泡（Type/Device/MAC/RX/TX）和右边统计列完全重复，
+ * 但它即使隐藏也占着 35px 高度，把左列撑成一块空卡片，这里直接不显示。 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body .cbi-tooltip {
+	display: none !important;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body img.middle {
+	width: 16px;
+	height: 16px;
+	opacity: .7;
+	vertical-align: -3px;
+}
+
+/* 设备名做成等宽小胶囊 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body > small {
+	display: inline-block;
+	margin-top: 0;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--nr-soft);
+	color: var(--nr-ink2);
+	font-family: ui-monospace, Menlo, Consolas, monospace;
+	font-size: 10.5px;
+	line-height: 1.7;
+}
+
+/* ---------- 中列：统计改成多列网格 ---------- */
+/* 统计列：按「这一列实际宽度」决定 1/2/3 列。
+ * 之前用 auto-fit minmax(240px)：1920 宽下会铺成 4 列、每列 250px，长值全部
+ * 折行；后来放开到 3 列又铺得太开（用户反馈「三列太宽」）。现在最多两列。 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td[data-name="_ifacestat"] {
+	container-type: inline-size;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px 26px;
+}
+
+@container (min-width: 470px) {
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/* 原来的 <br> 换行交给网格，否则每格后面都多一行空 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] br {
+	display: none;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] .nowrap {
+	display: flex;
+	align-items: baseline;
+	gap: 7px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: 12.5px;
+	line-height: 1.55;
+	color: var(--nr-ink);
+	font-variant-numeric: tabular-nums;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] .nowrap strong {
+	flex: 0 0 auto;
+	font-weight: 400;
+	font-size: 11.5px;
+	color: var(--nr-ink2);
+}
+
+/* ---------- 右列：操作 ---------- */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions {
+	min-width: 0 !important;
+	width: auto !important;
+	align-self: center;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions > div {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	max-width: 224px;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button {
+	min-width: 0;
+	padding: 5px 13px;
+	border-radius: 9px;
+	font-size: 12px;
+	line-height: 1.55;
+}
+
+/* 当前不可用的那个按钮压到很淡，别和可用按钮抢注意力 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button[disabled],
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button.disabled {
+	opacity: .34;
+}
+
+/* 编辑=主色，删除=危险描边，其余保持中性 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button-edit {
+	background: color-mix(in srgb, var(--nr-acc) 14%, transparent);
+	border: 1px solid color-mix(in srgb, var(--nr-acc) 42%, transparent);
+	color: var(--nr-acc-ink);
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button-remove {
+	background: transparent;
+	border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
+	color: #b91c1c;
+}
+
+html[data-darkmode="true"] #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions .cbi-button-remove {
+	color: #f87171;
+	border-color: color-mix(in srgb, #f87171 34%, transparent);
+}
+
+/* ---------- 添加按钮：虚线卡片，和上面同族 ---------- */
+#maincontent .cbi-button-add {
+	border: 1px dashed color-mix(in srgb, var(--nr-acc, #0d9488) 46%, transparent) !important;
+	background: transparent !important;
+	color: var(--nr-acc-ink, #0f766e) !important;
+	border-radius: 10px !important;
+	padding: 6px 14px !important;
+}
+
+html[data-darkmode="true"] #maincontent tr.tr.cbi-section-table-row:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) {
+	box-shadow: none;
+}
+
+/* ---------- 窄屏：一列，操作靠左 ---------- */
+@media not (min-width: 48rem) {
+	#maincontent tr.tr.cbi-section-table-row:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) {
+		row-gap: 12px;
+	}
+
+	/* 手机上左列、统计、操作各占一行 */
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td {
+		flex: 1 1 100%;
+	}
+
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td.cbi-section-actions {
+		margin-left: 0;
+	}
+
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td.cbi-section-actions > div {
+		justify-content: flex-start;
+		max-width: none;
+	}
+
+	/* 原有的一条：桥接 VLAN 里的长值不裁切 */
+	[data-name=bridge-vlan] > div {
+		overflow: visible !important;
+	}
+}

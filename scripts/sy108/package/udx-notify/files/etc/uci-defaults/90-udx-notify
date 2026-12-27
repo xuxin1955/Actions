@@ -1,0 +1,56 @@
+#!/bin/sh
+# The SMS forwarding engine moved from udx-cellular into udx-notify with the
+# full rule/channel model. Migrate a configured cellular.forward section into
+# equivalent notification channels and a default SMS rule, then drop it.
+forward_enabled=$(uci -q get cellular.forward.enabled)
+forward_number=$(uci -q get cellular.forward.number)
+forward_webhook=$(uci -q get cellular.forward.webhook)
+forward_token=$(uci -q get cellular.forward.token)
+forward_peers=$(uci -q get cellular.forward.peers)
+forward_keywords=$(uci -q get cellular.forward.keywords)
+
+if [ -n "$forward_enabled" ] && [ "$forward_enabled" = "1" ] &&
+	{ [ -n "$forward_number" ] || [ -n "$forward_webhook" ]; }; then
+	channels=""
+	if [ -n "$forward_number" ]; then
+		uci -q set udx-notify.c_migrated_number=channel
+		uci -q set udx-notify.c_migrated_number.name='Relay number'
+		uci -q set udx-notify.c_migrated_number.type='sms'
+		uci -q set udx-notify.c_migrated_number.enabled='1'
+		uci -q set udx-notify.c_migrated_number.number="$forward_number"
+		channels="c_migrated_number"
+	fi
+	if [ -n "$forward_webhook" ]; then
+		uci -q set udx-notify.c_migrated_webhook=channel
+		uci -q set udx-notify.c_migrated_webhook.name='Relay webhook'
+		uci -q set udx-notify.c_migrated_webhook.type='webhook'
+		uci -q set udx-notify.c_migrated_webhook.enabled='1'
+		uci -q set udx-notify.c_migrated_webhook.url="$forward_webhook"
+		uci -q set udx-notify.c_migrated_webhook.http_method='POST'
+		uci -q set udx-notify.c_migrated_webhook.token="$forward_token"
+		if [ -n "$channels" ]; then
+			channels="$channels c_migrated_webhook"
+		else
+			channels="c_migrated_webhook"
+		fi
+	fi
+	uci -q set udx-notify.r_migrated=rule
+	uci -q set udx-notify.r_migrated.name='短信转发（迁移）'
+	uci -q set udx-notify.r_migrated.type='sms'
+	uci -q set udx-notify.r_migrated.enabled='1'
+	uci -q set udx-notify.r_migrated.match_op='always'
+	uci -q set udx-notify.r_migrated.channels="$channels"
+	if [ -n "$forward_peers" ]; then
+		uci -q set udx-notify.r_migrated.match_field='phone_number'
+		uci -q set udx-notify.r_migrated.match_op='contains'
+		uci -q set udx-notify.r_migrated.match_value="$forward_peers"
+	fi
+	if [ -n "$forward_keywords" ]; then
+		uci -q set udx-notify.r_migrated.match2_field='content'
+		uci -q set udx-notify.r_migrated.match2_op='contains'
+		uci -q set udx-notify.r_migrated.match2_value="$forward_keywords"
+	fi
+	uci -q delete cellular.forward 2>/dev/null
+	uci -q commit udx-notify
+	uci -q commit cellular
+fi

@@ -35,12 +35,16 @@ if [ ! -d "$PATCH_DIR" ]; then
 fi
 
 NPATCH=$(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l | tr -d ' ')
-EXPECT_PATCHES=12
+EXPECT_PATCHES=20
 echo "== kernel patch check: $KVER against $NPATCH patches"
 if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
 	echo "::error::expected $EXPECT_PATCHES kernel patches, found $NPATCH"
 	exit 2
 fi
+NEW_PATCHES="0013-sy108-typec-detection.patch 0014-sy108-mcu-raw-frames.patch 0015-drivers-dma-sprd-dma-agcp-defer-poll-sync.patch 0016-sound-soc-sprd-mcdt-dma-start-bit.patch 0017-sound-soc-sprd-add-udx710-minimal-voice.patch 0018-arm64-dts-sprd-enable-udx710-voice.patch 0019-drivers-mailbox-sprd-clear-agdsp-fifo-reset.patch 0020-drivers-soc-sprd-sipc-wwan-expose-all-at-rings.patch"
+for p in $NEW_PATCHES; do
+	[ -f "$PATCH_DIR/$p" ] || { echo "::error::missing kernel patch: $p" >&2; exit 2; }
+done
 
 TARBALL="$OW/dl/$KNAME"
 DL=0
@@ -65,7 +69,10 @@ fi
 
 WORK=$(mktemp -d) || exit 2
 trap 'rm -rf "$WORK"' EXIT
-tar -xf "$TARBALL" -C "$WORK" || { echo "::error::extract failed" >&2; exit 2; }
+tar --no-delay-directory-restore -xf "$TARBALL" -C "$WORK" || {
+	rm -rf "$WORK"; mkdir -p "$WORK"
+	tar --no-delay-directory-restore -xf "$TARBALL" -C "$WORK" || { echo "::error::extract failed" >&2; exit 2; }
+}
 TREE="$WORK/${KNAME%.tar.xz}"
 [ -d "$TREE" ] || TREE=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -1)
 
@@ -113,7 +120,7 @@ check_sym() {
 }
 
 echo "== kernel patch landing check"
-LAND_SYMS="sprd_orca_pins_info sprd_orca_attach_chip SIPA_ETH sprd_orca_clk_ids dwc3_pamu3_claim dwc3_pamu3_ep_owned rx_fifo_bytes udx_boot_policy udx710-sy108 sprd,udx710 sy108_poweroff_notify ap-ahb-bus"
+LAND_SYMS="sprd_orca_pins_info sprd_orca_attach_chip SIPA_ETH sprd_orca_clk_ids dwc3_pamu3_claim dwc3_pamu3_ep_owned rx_fifo_bytes udx_boot_policy udx710-sy108 sprd,udx710 sy108_poweroff_notify ap-ahb-bus sc27xx-typec sy108_raw_uevent sprd_dma_poll_timer MCDT_DMA_EN_BIT udx710_voice SPRD_INBOX_RECV_TIMEOUT SIPC_AT_RINGS"
 land_fail=0
 for sym in $LAND_SYMS; do
 	check_sym "$sym" || land_fail=$((land_fail+1))

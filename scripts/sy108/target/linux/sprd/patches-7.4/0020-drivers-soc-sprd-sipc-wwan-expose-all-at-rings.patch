@@ -1,0 +1,39 @@
+diff --git a/drivers/soc/sprd/modem/sipc_v2/sipc_wwan.c b/drivers/soc/sprd/modem/sipc_v2/sipc_wwan.c
+--- a/drivers/soc/sprd/modem/sipc_v2/sipc_wwan.c
++++ b/drivers/soc/sprd/modem/sipc_v2/sipc_wwan.c
+@@ -40,7 +40,11 @@
+ 	u32 generation;
+ 	bool dead;
+ 	int fault;
+-	struct sipc_at_port ports[2];
++	/* One port per SBUF ring: ring 0 = URC, ring 1 = commands, 2..31 are
++	 * the remaining firmware-layout rings. Exposed so userspace can reach
++	 * channels the original stack muxed through atrouter.
++	 */
++	struct sipc_at_port ports[SIPC_AT_RINGS];
+ };
+ 
+ struct sipc_at {
+@@ -365,9 +369,19 @@
+ 		port = wwan_create_port(at->parent, WWAN_PORT_AT, &sipc_at_ops,
+ 					NULL, p);
+ 		if (IS_ERR(port)) {
+-			ret = PTR_ERR(port);
+-			sipc_at_drop_session(s);
+-			return ERR_PTR(ret);
++			/* at0 (URC) and at1 (commands) are mandatory; the extra
++			 * firmware-layout rings are best-effort. Failing the whole
++			 * probe over ring 2..31 would take the modem offline.
++			 */
++			if (i < 2) {
++				ret = PTR_ERR(port);
++				sipc_at_drop_session(s);
++				return ERR_PTR(ret);
++			}
++			dev_warn(at->dev, "AT ring %u unavailable: %ld\n",
++				 i, PTR_ERR(port));
++			WRITE_ONCE(p->port, NULL);
++			continue;
+ 		}
+ 		WRITE_ONCE(p->port, port);
+ 	}

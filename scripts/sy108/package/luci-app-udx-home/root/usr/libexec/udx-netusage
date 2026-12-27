@@ -1,0 +1,285 @@
+#!/usr/bin/ucode
+'use strict';
+
+/* udx-netusage —— 蜂窝流量记账
+ *
+ * 为什么要在设备上自己累计：
+ *   wwan0 的 rx/tx 是内核计数器，重启或重新拨号就归零；
+ *   nft 表 udx_acct 里的国内/国外计数器跟着表走，表一重载也归零。
+ *   所以必须定时把「当前原始值 - 上次原始值」累加起来，才有「本月用了多少」。
+ *
+ * 构成：
+ *   总量      /sys/class/net/wwan0/statistics/{rx,tx}_bytes
+ *   国内/国外  nft 表 udx_acct 的 4 个命名计数器（见 acct.nft，按目标 IP 是否属于
+ *             中国地址段分流计数，跟代理开关无关）
+ *
+ * 用法：
+ *   udx-netusage tick    采样一次（cron 每 5 分钟）
+ *   udx-netusage reset   清零重新统计（连同 nft 计数器一起归零）
+ *
+ * 落盘：/etc/udx-netusage/state.json（统计值）、config.json（套餐上限/计费日）
+ *       没有新增流量时不写盘，空闲期不磨损 flash。
+ */
+
+import { readfile, writefile, popen } from 'fs';
+
+const STATE  = '/etc/udx-netusage/state.json';
+const CONFIG = '/etc/udx-netusage/config.json';
+const IFACE  = 'wwan0';
+const TABLE  = 'udx_acct';
+
+function run(cmd) {
+	let p = popen(cmd, 'r');
+	if (!p)
+		return '';
+	let out = p.read('all') ?? '';
+	p.close();
+	return out;
+}
+
+function rdnum(path) {
+	let v = +trim(readfile(path) ?? '0');
+	return (v == v && v > 0) ? v : 0;
+}
+
+function num(o, k) {
+	let v = o ? +o[k] : 0;
+	return (v == v && v > 0) ? v : 0;
+}
+
+function loadJson(path, dflt) {
+	let raw = readfile(path);
+	if (!raw)
+		return dflt;
+	let v = null;
+	try { v = json(raw); } catch (e) { v = null; }
+	return (type(v) == 'object') ? v : dflt;
+}
+
+function saveJson(path, obj) {
+	writefile(path, sprintf('%J\n', obj));
+}
+
+/* 计费周期起点：本月的 cycle_day，还没到就退回上个月。
+   限制在 1..28，免得 2 月没有 30 号这类边界把周期算成空。 */
+function periodStart(today, cycleDay) {
+	let y = +substr(today, 0, 4);
+	let m = +substr(today, 5, 2);
+	let d = +substr(today, 8, 2);
+	let cd = (+cycleDay >= 1 && +cycleDay <= 28) ? +cycleDay : 1;
+
+	if (!y || !m || !d)
+		return '';
+	if (d < cd) {
+		m--;
+		if (m < 1) { m = 12; y--; }
+	}
+	return sprintf('%04d-%02d-%02d', y, m, cd);
+}
+
+/* nft 计数器。输出形如：
+ *     counter cn_rx {
+ *             packets 591 bytes 765097
+ *     }
+ * 表不存在时返回 null —— 让调用方知道"这一轮没有分类数据"，而不是当成 0。 */
+function nftCounters() {
+	let out = run('nft list counters table inet ' + TABLE + ' 2>/dev/null');
+	if (!out || !length(out))
+		return null;
+
+	let res = { cn_rx: 0, cn_tx: 0, fn_rx: 0, fn_tx: 0 };
+	let cur = null;
+	for (let line in split(out, '\n')) {
+		let m = match(line, /^[ \t]*counter[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*\{/);
+		if (m) { cur = m[1]; continue; }
+		if (cur == null)
+			continue;
+		let b = match(line, /bytes[ \t]+([0-9]+)/);
+		if (b && (cur in res))
+			res[cur] = +b[1];
+		if (b)
+			cur = null;
+	}
+	return res;
+}
+
+/* 计数器只增不减。变小 = 重建/重启过，这一轮的增量不可知，按 0 处理，
+   绝不能算成负数把累计值拉低。 */
+function delta(now, last) {
+	now = +now || 0;
+	last = +last || 0;
+	return (now >= last) ? now - last : 0;
+}
+
+function today() {
+	return trim(run('date +%Y-%m-%d'));
+}
+
+function cfg() {
+	let c = loadJson(CONFIG, {});
+	return {
+		limit_gb: num(c, 'limit_gb'),
+		cycle_day: num(c, 'cycle_day') || 1
+	};
+}
+
+function state() {
+	let s = loadJson(STATE, {});
+	let cur = (type(s.cur) == 'object') ? s.cur : {};
+	let duse = (type(s.duse) == 'object') ? s.duse : {};
+	let smp = (type(s.smp) == 'object') ? s.smp : {};
+	let days = (type(s.days) == 'object' && s.days != null) ? s.days : {};
+
+	return {
+		period: s.period ?? '',
+		day: s.day ?? '',
+		cur: { rx: num(cur, 'rx'), tx: num(cur, 'tx'),
+		       cn_rx: num(cur, 'cn_rx'), cn_tx: num(cur, 'cn_tx'),
+		       fn_rx: num(cur, 'fn_rx'), fn_tx: num(cur, 'fn_tx') },
+		duse: { rx: num(duse, 'rx'), tx: num(duse, 'tx') },
+		days: days,
+		smp: { srx: num(smp, 'srx'), stx: num(smp, 'stx'),
+		       cn_rx: num(smp, 'cn_rx'), cn_tx: num(smp, 'cn_tx'),
+		       fn_rx: num(smp, 'fn_rx'), fn_tx: num(smp, 'fn_tx') }
+	};
+}
+
+/* 每日用量只留最近 31 天。状态文件在 /etc（flash）上，无限长大会拖慢
+   每一次 tick 的读写，也没人看三个月前的曲线。 */
+const KEEP_DAYS = 31;
+
+function pruneDays(st) {
+	let ks = sort(keys(st.days));
+	if (length(ks) <= KEEP_DAYS)
+		return;
+	let keep = {};
+	let from = length(ks) - KEEP_DAYS;
+	for (let i = from; i < length(ks); i++)
+		keep[ks[i]] = st.days[ks[i]];
+	st.days = keep;
+}
+
+function doTick() {
+	let c = cfg();
+	/* 「第一次运行」必须看状态文件在不在，不能看 period 是否为空 ——
+	   下面跨月判定会先把 period 填上，再判断就永远不是首次了，
+	   于是开机至今的整段流量会被当成"刚刚用掉的"计进去（踩过）。 */
+	let fresh = (readfile(STATE) == null);
+	let st = state();
+	let td = today();
+	let ps = periodStart(td, c.cycle_day);
+
+	let dirty = false;
+
+	/* 跨月：本月统计归零。原始采样值(smp)保留，不然跨越那一刻的增量会丢。 */
+	if (ps && st.period != ps) {
+		st.period = ps;
+		st.cur = { rx: 0, tx: 0, cn_rx: 0, cn_tx: 0, fn_rx: 0, fn_tx: 0 };
+		dirty = true;
+	}
+	if (td && st.day != td) {
+		/* 跨天：先把昨天最后一段落进 days 再清零 duse。
+		 * 不先落盘的话，最后一次 tick 到 24:00 之间的用量会永久丢失。 */
+		if (st.day != '')
+			st.days[st.day] = { rx: st.duse.rx, tx: st.duse.tx };
+		st.day = td;
+		st.duse = { rx: 0, tx: 0 };
+		dirty = true;
+	}
+
+	/* 首次运行：没有采样基准，把当前原始值记下来，从零开始累计。
+	   不这么做的话，第一轮会把开机至今的全部流量算成"刚用掉的"。 */
+	let srx = rdnum('/sys/class/net/' + IFACE + '/statistics/rx_bytes');
+	let stx = rdnum('/sys/class/net/' + IFACE + '/statistics/tx_bytes');
+	let nft = nftCounters();
+
+	if (fresh) {
+		st.smp = { srx: srx, stx: stx,
+		           cn_rx: nft ? nft.cn_rx : 0, cn_tx: nft ? nft.cn_tx : 0,
+		           fn_rx: nft ? nft.fn_rx : 0, fn_tx: nft ? nft.fn_tx : 0 };
+		dirty = true;
+	}
+	else {
+		let d_rx = delta(srx, st.smp.srx);
+		let d_tx = delta(stx, st.smp.stx);
+
+		if (d_rx || d_tx) {
+			st.cur.rx += d_rx;
+			st.cur.tx += d_tx;
+			st.duse.rx += d_rx;
+			st.duse.tx += d_tx;
+			dirty = true;
+		}
+
+		if (nft) {
+			let c_rx = delta(nft.cn_rx, st.smp.cn_rx);
+			let c_tx = delta(nft.cn_tx, st.smp.cn_tx);
+			let f_rx = delta(nft.fn_rx, st.smp.fn_rx);
+			let f_tx = delta(nft.fn_tx, st.smp.fn_tx);
+
+			if (c_rx || c_tx || f_rx || f_tx) {
+				st.cur.cn_rx += c_rx; st.cur.cn_tx += c_tx;
+				st.cur.fn_rx += f_rx; st.cur.fn_tx += f_tx;
+				dirty = true;
+			}
+			st.smp.cn_rx = nft.cn_rx; st.smp.cn_tx = nft.cn_tx;
+			st.smp.fn_rx = nft.fn_rx; st.smp.fn_tx = nft.fn_tx;
+		}
+
+		if (srx != st.smp.srx || stx != st.smp.stx) {
+			st.smp.srx = srx;
+			st.smp.stx = stx;
+			dirty = true;
+		}
+	}
+
+	/* acct=0 表示这一轮读不到 nft 表（表没加载/被清掉），
+	   前端据此把「国内/国外」标成暂不可用，而不是显示成 0 在骗人。 */
+	st.acct = nft ? 1 : 0;
+	st.tick = time();
+
+	/* 每天的曲线：只在真的有流量变化时更新（dirty），避免空闲时每 5 分钟
+	   写一次 flash。dtoday 与 duse 同源，跨天时上面已经清过零。 */
+	if (dirty) {
+		if (td)
+			st.days[td] = { rx: st.duse.rx, tx: st.duse.tx };
+		pruneDays(st);
+		saveJson(STATE, st);
+	}
+}
+
+function doReset() {
+	let st = state();
+
+	/* 先把内核计数器一起归零，再把采样基准对齐到当前值 ——
+	   否则下一次 tick 会把"清零前的最后一段"当成新流量算进来。 */
+	run('nft reset counters table inet ' + TABLE + ' 2>/dev/null');
+
+	let srx = rdnum('/sys/class/net/' + IFACE + '/statistics/rx_bytes');
+	let stx = rdnum('/sys/class/net/' + IFACE + '/statistics/tx_bytes');
+
+	st.cur = { rx: 0, tx: 0, cn_rx: 0, cn_tx: 0, fn_rx: 0, fn_tx: 0 };
+	st.duse = { rx: 0, tx: 0 };
+	st.day = today();
+	st.period = periodStart(st.day, cfg().cycle_day);
+	/* 今日在曲线里也归零，否则「本月已清零、图里今天还有一大截」自相矛盾。
+	   往天的历史不动 —— 那是已经花掉的流量，清掉等于伪造历史。 */
+	if (st.day != '')
+		st.days[st.day] = { rx: 0, tx: 0 };
+	st.smp = { srx: srx, stx: stx, cn_rx: 0, cn_tx: 0, fn_rx: 0, fn_tx: 0 };
+	st.acct = 1;
+	st.tick = time();
+
+	saveJson(STATE, st);
+}
+
+let mode = (length(ARGV) > 0) ? ARGV[0] : 'tick';
+
+if (mode == 'tick')
+	doTick();
+else if (mode == 'reset')
+	doReset();
+else {
+	printf('usage: %s [tick|reset]\n', ARGV[1] ?? 'udx-netusage');
+	exit(1);
+}

@@ -1,0 +1,18 @@
+# SY108 notification center and automation center.
+# Channels are UCI sections of type "channel"; every option the channel
+# sender reads lives flat on the section (type-specific options are ignored
+# by other types). Rules bind event types to channel section ids.
+
+config settings 'settings'
+ option automation_enabled '1'
+ option system_events '1'
+
+# Webhook example (disabled by default):
+#config channel 'c_example'
+# option name 'My endpoint'
+# option type 'webhook'
+# option enabled '0'
+# option url 'https://example.com/hook'
+# option http_method 'POST'
+# option secret ''
+# option headers '{"X-Token":"abc"}'

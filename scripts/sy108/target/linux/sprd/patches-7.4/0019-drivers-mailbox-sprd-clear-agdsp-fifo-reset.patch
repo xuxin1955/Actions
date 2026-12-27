@@ -1,0 +1,80 @@
+diff --git a/drivers/mailbox/sprd-mailbox.c b/drivers/mailbox/sprd-mailbox.c
+--- a/drivers/mailbox/sprd-mailbox.c
++++ b/drivers/mailbox/sprd-mailbox.c
+@@ -27,6 +27,7 @@
+ #define SPRD_MBOX_LOCK		0x20
+ #define SPRD_MBOX_FIFO_DEPTH	0x24 /* outbox only */
+ #define SPRD_MBOX_IN_FIFO_STS2	0x24 /* inbox only, revision 2 */
++#define SPRD_MBOX_SPAN		0x1000
+ 
+ /* Bit and mask definition for inbox's SPRD_MBOX_FIFO_STS register */
+ #define SPRD_INBOX_FIFO_DELIVER_MASK		GENMASK(23, 16)
+@@ -39,6 +40,9 @@
+ 
+ /* Bit and mask definition for R2 inbox's SPRD_MBOX_FIFO_STS register */
+ #define SPRD_INBOX_R2_FIFO_DELIVER_MASK		GENMASK(15, 0)
++#define SPRD_INBOX_FIFO_RECV_SHIFT		16
++#define SPRD_INBOX_FIFO_RECV_MASK		GENMASK(31, 16)
++#define SPRD_INBOX_RECV_TIMEOUT			1000
+ 
+ /* Bit and mask definition for SPRD_MBOX_IN_FIFO_STS2 register */
+ #define SPRD_INBOX_R2_FIFO_OVERFLOW_MASK	GENMASK(31, 16)
+@@ -285,9 +289,46 @@
+ 	unsigned long id = (unsigned long)chan->con_priv;
+ 	u32 *data = msg;
+ 	unsigned long flags;
++	unsigned int retry;
++	int ret = 0;
+ 
+ 	/* All channels share these four inbox registers. */
+ 	spin_lock_irqsave(&priv->tx_lock, flags);
++	if (priv->info->version == SPRD_MBOX_R2) {
++		/*
++		 * The vendor R2 driver waits until the remote core has consumed
++		 * the previous word before reusing the AP inbox FIFO.  Waiting
++		 * only for the STS2 busy bit is not sufficient: the STS1 recv
++		 * flag can still be set and the next doorbell is then dropped.
++		 */
++		for (retry = 0; retry < SPRD_INBOX_RECV_TIMEOUT; retry++) {
++			u32 sts1 = readl(priv->inbox_base + SPRD_MBOX_FIFO_STS);
++			u32 sts2 = readl(priv->inbox_base + SPRD_MBOX_IN_FIFO_STS2);
++
++			if (sts2 & BIT(id) & SPRD_INBOX_R2_FIFO_BUSY_MASK) {
++				ret = -ENOBUFS;
++				goto unlock;
++			}
++			if (!(sts1 & BIT(id + SPRD_INBOX_FIFO_RECV_SHIFT)))
++				break;
++			udelay(1);
++		}
++		if (retry == SPRD_INBOX_RECV_TIMEOUT) {
++			ret = -ETIMEDOUT;
++			goto unlock;
++		}
++	}
++	/*
++	 * AGDSP is mailbox core 5.  Its outbox FIFO reset can remain stuck
++	 * after an AUDCP reset/sleep, which silently drops the doorbell.
++	 * The vendor R2 driver clears 0x63315010 before every core-5 send.
++	 */
++	if (id == 5) {
++		void __iomem *outbox = priv->outbox_base + SPRD_MBOX_SPAN * id;
++
++		if (readl(outbox + SPRD_MBOX_FIFO_RST))
++			writel(0, outbox + SPRD_MBOX_FIFO_RST);
++	}
+ 	/* Write data into inbox FIFO, and only support 8 bytes every time */
+ 	writel(data[0], priv->inbox_base + SPRD_MBOX_MSG_LOW);
+ 	writel(data[1], priv->inbox_base + SPRD_MBOX_MSG_HIGH);
+@@ -297,9 +338,10 @@
+ 
+ 	/* Trigger remote request */
+ 	writel(0x1, priv->inbox_base + SPRD_MBOX_TRIGGER);
++unlock:
+ 	spin_unlock_irqrestore(&priv->tx_lock, flags);
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ static int sprd_mbox_flush(struct mbox_chan *chan, unsigned long timeout)

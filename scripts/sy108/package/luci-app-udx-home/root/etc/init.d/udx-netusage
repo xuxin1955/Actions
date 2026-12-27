@@ -1,0 +1,48 @@
+#!/bin/sh /etc/rc.common
+
+# udx-netusage —— 蜂窝流量记账的挂载点
+#
+# 干三件事：
+#   1. 开机把 nft 表 udx_acct 建起来（国内/国外分流计数）。
+#      这张表放在独立 table 里而不是 /etc/nftables.d/：
+#      fw4 reload 只 flush 它自己的 inet fw4，不会碰我们的表，规则不会被冲掉。
+#   2. 往 /etc/crontabs/root 挂一条 5 分钟的采样任务（幂等，重复 start 不会叠加）。
+#   3. 立刻采一次，免得开机到第一次 cron 之间的流量被算进"上一次基准"里。
+
+START=95
+STOP=05
+
+NFT_FILE=/etc/udx-netusage/acct.nft
+TAB=udx_acct
+SAMPLER=/usr/libexec/udx-netusage
+
+start() {
+	# 先把上一轮还没落盘的增量收掉，再重建表 —— 顺序反了会丢掉最后一次采样
+	[ -x "$SAMPLER" ] && "$SAMPLER" tick 2>/dev/null
+
+	if [ -f "$NFT_FILE" ] && command -v nft >/dev/null 2>&1; then
+		nft delete table inet "$TAB" 2>/dev/null
+		nft -f "$NFT_FILE" 2>/dev/null || logger -t udx-netusage "加载 $NFT_FILE 失败"
+	fi
+
+	mkdir -p /etc/crontabs
+	touch /etc/crontabs/root
+	if ! grep -q 'udx-netusage tick' /etc/crontabs/root 2>/dev/null; then
+		echo '*/5 * * * * /usr/libexec/udx-netusage tick' >> /etc/crontabs/root
+		/etc/init.d/cron reload 2>/dev/null || /etc/init.d/cron restart 2>/dev/null
+	fi
+
+	# 表重建后计数器归零，这里再采一次把采样基准对齐到 0
+	[ -x "$SAMPLER" ] && "$SAMPLER" tick 2>/dev/null
+}
+
+stop() {
+	[ -x "$SAMPLER" ] && "$SAMPLER" tick 2>/dev/null
+	command -v nft >/dev/null 2>&1 && nft delete table inet "$TAB" 2>/dev/null
+	sed -i '/udx-netusage tick/d' /etc/crontabs/root 2>/dev/null
+	/etc/init.d/cron reload 2>/dev/null
+}
+
+reload() {
+	start
+}

@@ -1,0 +1,3420 @@
+diff --git a/sound/soc/sprd/Kconfig b/sound/soc/sprd/Kconfig
+--- a/sound/soc/sprd/Kconfig
++++ b/sound/soc/sprd/Kconfig
+@@ -17,4 +17,15 @@
+ 	  is used for sound stream transmission between audio subsystem
+ 	  and other AP/CP subsystem.
+ 
++config SND_SOC_UDX710_VOICE
++	tristate "UDX710 minimal AGDSP voice PCM"
++	depends on SND_SOC_SPRD_MCDT
++	depends on SPRD_DMA
++	depends on MAILBOX
++	select SND_PCM
++	help
++	  Minimal bidirectional voice PCM for UDX710/SY108.  This talks to
++	  the AGDSP VBC command interface and the MCDT CH2 ADC/CH1 DAC
++	  voice ports without requiring the vendor ASoC/DPCM stack.
++
+ endmenu
+diff --git a/sound/soc/sprd/Makefile b/sound/soc/sprd/Makefile
+--- a/sound/soc/sprd/Makefile
++++ b/sound/soc/sprd/Makefile
+@@ -6,3 +6,6 @@
+ obj-$(CONFIG_SND_SOC_SPRD) += snd-soc-sprd-platform.o
+ 
+ obj-$(CONFIG_SND_SOC_SPRD_MCDT) += sprd-mcdt.o
++obj-$(CONFIG_SND_SOC_UDX710_VOICE) += snd-soc-udx710-voice.o
++
++snd-soc-udx710-voice-y := udx710-voice.o
+diff --git a/sound/soc/sprd/udx710-vbc.h b/sound/soc/sprd/udx710-vbc.h
+new file mode 100644
+--- /dev/null
++++ b/sound/soc/sprd/udx710-vbc.h
+@@ -0,0 +1,873 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Minimal UDX710 AGDSP VBC wire definitions, derived from vbc-phy-v4.h. */
++#ifndef __UDX710_VBC_H
++#define __UDX710_VBC_H
++#include <linux/types.h>
++
++#define STREAM_CNT 2
++
++enum {
++	VBC_LEFT = 0,
++	VBC_RIGHT = 1,
++	VBC_ALL_CHAN = 2,
++	VBC_CHAN_MAX
++};
++
++enum VBC_DAT_FORMAT {
++	VBC_DAT_H24 = 0,
++	VBC_DAT_L24,
++	VBC_DAT_H16,
++	VBC_DAT_L16,
++	VBC_DAT_FMT_MAX,
++};
++
++enum VBC_AP_FIFO_ID {
++	AP01_PLY_FIFO,
++	AP01_REC_FIFO,
++	AP23_PLY_FIFO,
++	AP23_REC_FIFO,
++	AP_FIFO_MAX,
++};
++
++enum VBC_FIFO_WARTERMARK_TYPE {
++	FULL_WATERMARK,
++	EMPTY_WATERMARK,
++	WATERMARK_TYPE_MAX,
++};
++
++/**********************************************************
++ * cmds of sipc channel AMSG_CH_VBC_CTL
++ *********************************************************/
++#define SND_VBC_DSP_FUNC_STARTUP 4
++#define SND_VBC_DSP_FUNC_SHUTDOWN 5
++#define SND_VBC_DSP_FUNC_HW_PARAMS 6
++#define SND_VBC_DSP_FUNC_HW_TRIGGER 7
++#define SND_VBC_DSP_IO_KCTL_GET 8
++#define SND_VBC_DSP_IO_KCTL_SET 9
++#define SND_VBC_DSP_IO_SHAREMEM_GET 10
++#define SND_VBC_DSP_IO_SHAREMEM_SET 11
++
++/************************************************************
++ * define for SND_VBC_DSP_IO_KCTL_GET / SND_VBC_DSP_IO_KCTL_SET
++ ************************************************************/
++enum KCTL_TYPE {
++	SND_KCTL_TYPE_REG = 0,
++	SND_KCTL_TYPE_MDG,
++	SND_KCTL_TYPE_SRC,
++	SND_KCTL_TYPE_DG,
++	SND_KCTL_TYPE_SMTHDG,
++	SND_KCTL_TYPE_SMTHDG_STEP,
++	SND_KCTL_TYPE_MIXERDG_MAIN,
++	SND_KCTL_TYPE_MIXERDG_MIX,
++	SND_KCTL_TYPE_MIXERDG_STEP,
++	SND_KCTL_TYPE_MIXER,
++	SND_KCTL_TYPE_MUX_ADC_SOURCE,
++	SND_KCTL_TYPE_MUX_DAC_OUT,
++	SND_KCTL_TYPE_MUX_ADC,
++	SND_KCTL_TYPE_MUX_FM,
++	SND_KCTL_TYPE_MUX_ST,
++	SND_KCTL_TYPE_MUX_LOOP_DA0,
++	SND_KCTL_TYPE_MUX_LOOP_DA1,
++	SND_KCTL_TYPE_MUX_LOOP_DA0_DA1,
++	SND_KCTL_TYPE_MUX_AUDRCD,
++	SND_KCTL_TYPE_MUX_TDM_AUDRCD23,
++	SND_KCTL_TYPE_MUX_AP01_DSP,
++	SND_KCTL_TYPE_MUX_IIS_TX,
++	SND_KCTL_TYPE_MUX_IIS_RX,
++	SND_KCTL_TYPE_IIS_PORT_DO,
++	SND_KCTL_TYPE_VOLUME,
++	SND_KCTL_TYPE_ADDER,
++	SND_KCTL_TYPE_LOOPBACK_TYPE,
++	SND_KCTL_TYPE_DATAPATH,
++	SND_KCTL_TYPE_CALL_MUTE,
++	SND_KCTL_TYPE_IIS_TX_WIDTH_SEL,
++	SND_KCTL_TYPE_IIS_TX_LRMOD_SEL,
++	SND_KCTL_TYPE_IIS_RX_WIDTH_SEL,
++	SND_KCTL_TYPE_IIS_RX_LRMOD_SEL,
++	SND_KCTL_TYPE_VBC_IIS_MASTER_START,
++	/* not send to dsp, dsp only use at startup */
++	SND_KCTL_TYPE_SBCPARA_SET,
++	SND_KCTL_TYPE_MAIN_MIC_PATH_FROM,
++	SND_KCTL_TYPE_IVSENCE_FUNC,
++	SND_KCTL_TYPE_EXT_INNER_IIS_MST_SEL,
++	SND_KCTL_TYPE_VBC_IIS_MASTER_WIDTH_SET,
++	SND_KCTL_TYPE_VOICE_MIX_UL,
++	SND_KCTL_TYPE_END,
++};
++
++/* SND_KCTL_TYPE_REG */
++struct sprd_vbc_kcontrol {
++	u32 reg;
++	u32 mask;
++	u32 value;
++};
++
++/* SND_KCTL_TYPE_MDG */
++enum VBC_MDG_ID_E {
++	VBC_MDG_DAC0_DSP,
++	VBC_MDG_DAC1_DSP,
++	VBC_MDG_AP01,
++	VBC_MDG_AP23,
++	VBC_MDG_MAX
++};
++
++struct vbc_mute_dg_para {
++	u32 vbc_startup_reload;
++	enum VBC_MDG_ID_E mdg_id;
++	u32 mdg_mute;
++	u32 mdg_step;
++};
++
++/* SND_KCTL_TYPE_SRC */
++enum SRC_MODE_E {
++	SRC_MODE_48000,
++	SRC_MODE_44100,
++	SRC_MODE_32000,
++	SRC_MODE_24000,
++	SRC_MODE_22050,
++	SRC_MODE_16000,
++	SRC_MODE_12000,
++	SRC_MODE_11025,
++	SRC_MODE_NA,
++	SRC_MODE_8000
++};
++
++enum VBC_SRC_ID_E {
++	VBC_SRC_DAC0,
++	VBC_SRC_DAC1,
++	VBC_SRC_ADC0,
++	VBC_SRC_ADC1,
++	VBC_SRC_ADC2,
++	VBC_SRC_ADC3,
++	VBC_SRC_BT_DAC,
++	VBC_SRC_BT_ADC,
++	VBC_SRC_FM,
++	VBC_SRC_MAX
++};
++
++struct vbc_src_para {
++	enum VBC_SRC_ID_E src_id;
++	int32_t fs;
++};
++
++/* SND_KCTL_TYPE_DG */
++enum VBC_DG_ID_E {
++	VBC_DG_DAC0,
++	VBC_DG_DAC1,
++	VBC_DG_ADC0,
++	VBC_DG_ADC1,
++	VBC_DG_ADC2,
++	VBC_DG_ADC3,
++	VBC_DG_FM,
++	VBC_DG_ST,
++	/* offload dg is software dg to dsp */
++	OFFLOAD_DG,
++	VBC_DG_MAX
++};
++
++struct vbc_dg_para {
++	u32 vbc_startup_reload;
++	enum VBC_DG_ID_E dg_id;
++	u32 dg_left;
++	u32 dg_right;
++};
++
++/* SND_KCTL_TYPE_SMTHDG */
++enum VBC_SMTHDG_ID_E {
++	VBC_SMTHDG_DAC0,
++	VBC_SMTHDG_MAX
++};
++
++struct vbc_smthdg_para {
++	enum VBC_SMTHDG_ID_E smthdg_id;
++	u32 smthdg_left;
++	u32 smthdg_right;
++};
++
++struct vbc_smthdg_step_para {
++	enum VBC_SMTHDG_ID_E smthdg_id;
++	u32 step;
++};
++
++struct vbc_smthdg_module {
++	u32 vbc_startup_reload;
++	struct vbc_smthdg_para smthdg_dg;
++	struct vbc_smthdg_step_para smthdg_step;
++};
++
++/* SND_KCTL_TYPE_MIXERDG_MAIN / SND_KCTL_TYPE_MIXERDG_MIX */
++enum VBC_MIXERDG_ID_E {
++	VBC_MIXERDG_DAC0,
++	VBC_MIXERDG_DAC1,
++	VBC_MIXERDG_MAX
++};
++
++struct vbc_mixerdg_mainpath_para {
++	enum VBC_MIXERDG_ID_E mixerdg_id;
++	u32 mixerdg_main_left;
++	u32 mixerdg_main_right;
++};
++
++struct vbc_mixerdg_mixpath_para {
++	enum VBC_MIXERDG_ID_E mixerdg_id;
++	u32 mixerdg_mix_left;
++	u32 mixerdg_mix_right;
++};
++
++struct vbc_mixerdg_para {
++	u32 vbc_startup_reload;
++	enum VBC_MIXERDG_ID_E mixerdg_id;
++	struct vbc_mixerdg_mainpath_para main_path;
++	struct vbc_mixerdg_mixpath_para mix_path;
++};
++
++/* SND_KCTL_TYPE_MIXER */
++enum VBC_MIXER_ID_E {
++	VBC_MIXER0_DAC0,
++	VBC_MIXER1_DAC0,
++	VBC_MIXER0_DAC1,
++	VBC_MIXER_ST,
++	VBC_MIXER_FM,
++	VBC_MIXER_MAX
++};
++
++enum MIXER_OPS_TYPE {
++	NOT_MIX,
++	INTERCHANGE,
++	HALF_ADD,
++	HALF_SUB,
++	DATA_INV,
++	INTERCHANGE_INV,
++	HALF_ADD_INV,
++	HALF_SUB_INV,
++	MIXER_OPS_TYPE_MAX
++};
++
++struct vbc_mixer_para {
++	u32 vbc_startup_reload;
++	enum VBC_MIXER_ID_E mixer_id;
++	enum MIXER_OPS_TYPE type;
++};
++
++/* SND_KCTL_TYPE_MUX_ADC_SOURCE */
++enum VBC_MUX_ADC_SOURCE_ID_E {
++	VBC_MUX_ADC0_SOURCE,
++	VBC_MUX_ADC1_SOURCE,
++	VBC_MUX_ADC2_SOURCE,
++	VBC_MUX_ADC3_SOURCE,
++	VBC_MUX_ADC_SOURCE_MAX,
++};
++
++enum ADC_SOURCE_VAL {
++	ADC_SOURCE_IIS,
++	ADC_SOURCE_VBCIF,
++	ADC_SOURCE_VAL_MAX,
++};
++
++struct vbc_mux_adc_source {
++	enum VBC_MUX_ADC_SOURCE_ID_E id;
++	enum ADC_SOURCE_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_DAC_OUT */
++enum VBC_MUX_DAC_OUT_ID_E {
++	VBC_MUX_DAC0_OUT_SEL,
++	VBC_MUX_DAC1_OUT_SEL,
++	VBC_MUX_DAC_OUT_MAX,
++};
++
++enum VBC_DAC_OUT_MUX_VAL {
++	DAC_OUT_FROM_IIS,
++	DAC_OUT_FROM_VBCIF,
++	DAC_OUT_FORM_MAX,
++};
++
++struct vbc_mux_dac_out {
++	enum VBC_MUX_DAC_OUT_ID_E id;
++	enum VBC_DAC_OUT_MUX_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_ADC */
++enum VBC_MUX_ADCIN_ID_E {
++	VBC_MUX_IN_ADC0,
++	VBC_MUX_IN_ADC1,
++	VBC_MUX_IN_ADC2,
++	VBC_MUX_IN_ADC3,
++	VBC_MUX_IN_ADC_ID_MAX,
++};
++
++enum ADC_IN_VAL {
++	ADC_IN_IIS0_ADC,
++	ADC_IN_IIS1_ADC,
++	ADC_IN_IIS2_ADC,
++	ADC_IN_IIS3_ADC,
++	ADC_IN_DAC0,
++	ADC_IN_DAC1,
++	ADC_IN_DAC_LOOP,
++	ADC_IN_TDM,
++	ADC_IN_MAX,
++};
++
++struct vbc_mux_adc_in {
++	enum VBC_MUX_ADCIN_ID_E id;
++	enum ADC_IN_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_FM */
++enum VBC_MUX_FM_ID_E {
++	VBC_FM_MUX,
++	VBC_FM_MUX_ID_MAX
++};
++
++enum FM_INSEL_VAL {
++	FM_IN_FM_SRC_OUT,
++	FM_IN_VBC_IF_ADC0,
++	FM_IN_VBC_IF_ADC1,
++	FM_IN_VBC_IF_ADC2,
++	FM_IN_VAL_MAX,
++};
++
++struct vbc_mux_fm {
++	enum VBC_MUX_FM_ID_E id;
++	enum FM_INSEL_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_ST */
++enum VBC_MUX_ST_ID_E {
++	VBC_ST_MUX,
++	VBC_ST_MUX_ID_MAX
++};
++
++enum ST_INSEL_VAL {
++	ST_IN_ADC0,
++	ST_IN_ADC0_DG,
++	ST_IN_ADC1,
++	ST_IN_ADC1_DG,
++	ST_IN_ADC2,
++	ST_IN_ADC2_DG,
++	ST_IN_ADC3,
++	ST_IN_ADC3_DG,
++	ST_IN_VAL_MAX,
++};
++
++struct vbc_mux_st {
++	enum VBC_MUX_ST_ID_E id;
++	enum ST_INSEL_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_LOOP_DA0 */
++enum VBC_MUX_LOOP_DAC0_ID {
++	VBC_MUX_LOOP_DAC0,
++	VBC_MUX_LOOP_DAC0_MAX,
++};
++
++enum LOOP_DAC0_IN_VAL {
++	DAC0_SMTHDG_OUT,
++	DAC0_MIX1_OUT,
++	DAC0_EQ4_OUT,
++	DAC0_MBDRC_OUT,
++	DAC0_LOOP_OUT_MAX
++};
++
++struct vbc_mux_loop_dac0 {
++	enum VBC_MUX_LOOP_DAC0_ID id;
++	enum LOOP_DAC0_IN_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_LOOP_DA1 */
++enum VBC_MUX_LOOP_DAC1_ID {
++	VBC_MUX_LOOP_DAC1,
++	VBC_MUX_LOOP_DAC1_MAX,
++};
++
++enum LOOP_DAC1_IN_VAL {
++	DAC1_MIXER_OUT,
++	DAC1_MIXERDG_OUT,
++	DA1_LOOP_OUT_MAX,
++};
++
++struct vbc_mux_loop_dac1 {
++	enum VBC_MUX_LOOP_DAC1_ID id;
++	enum LOOP_DAC1_IN_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_LOOP_DA0_DA1 */
++enum VBC_MUX_LOOP_DAC0_DAC1_ID {
++	VBC_MUX_LOOP_DAC0_DAC1,
++	VBC_MUX_LOOP_DAC0_DAC1_MAX,
++};
++
++enum LOOP_DAC0_DAC1_SEL_VAL {
++	DAC0_DAC1_SEL_DAC1,
++	DAC0_DAC1_SEL_DAC0,
++	DAC0_DAC1_SEL_MAX
++};
++
++struct vbc_mux_loop_dac0_dac1 {
++	enum VBC_MUX_LOOP_DAC0_DAC1_ID id;
++	enum LOOP_DAC0_DAC1_SEL_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_AUDRCD */
++enum VBC_MUX_AUDRCD_IN_ID {
++	VBC_MUX_AUDRCD01,
++	VBC_MUX_AUDRCD23,
++	VBC_MUX_AUDRCD_ID_MAX
++};
++
++enum VBC_AUDRCD_IN_VAL {
++	AUDRCD_IN_ADC0,
++	AUDRCD_IN_ADC1,
++	AUDRCD_IN_ADC2,
++	AUDRCD_IN_ADC3,
++	AUDRCD_ADC_IN_MAX,
++};
++
++struct vbc_mux_audrcd_in {
++	enum VBC_MUX_AUDRCD_IN_ID id;
++	enum VBC_AUDRCD_IN_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_TDM_AUDRCD23 */
++enum VBC_MUX_TDM_AUDRCD23_ID {
++	VBC_MUX_TDM_AUDRCD23,
++	VBC_MUX_TDM_AUDRCD23_MAX,
++};
++
++enum VBC_MUX_TDM_AUDRCD23_VAL {
++	AUDRCD23_TDM_SEL_AUDRCD23,
++	AUDRCD23_TDM_SEL_TDM,
++	AUDRCD23_TMD_SEL_MAX,
++};
++
++struct vbc_mux_tdm_audrcd23 {
++	enum VBC_MUX_TDM_AUDRCD23_ID id;
++	enum VBC_MUX_TDM_AUDRCD23_VAL val;
++};
++
++/* SND_KCTL_TYPE_MUX_AP01_DSP */
++enum VBC_MUX_AP01_DSP_ID_E {
++	VBC_MUX_AP01_DSP_PLY,
++	VBC_MUX_AP01_DSP_RCD,
++	VBC_MUX_AP01_DSP_ID_MAX,
++};
++
++enum VBC_MUX_AP01_DSP_VAL {
++	AP01_TO_DSP_DISABLE,
++	AP01_TO_DSP_ENABLE,
++	AP01_TO_DSP_MAX,
++};
++
++struct vbc_mux_ap01_dsp {
++	enum VBC_MUX_AP01_DSP_ID_E id;
++	enum VBC_MUX_AP01_DSP_VAL val;
++};
++
++/*
++ * SND_KCTL_TYPE_MUX_IIS_TX
++ * SND_KCTL_TYPE_MUX_IIS_RX
++ */
++enum VBC_MUX_IIS_TX_ID_E {
++	VBC_MUX_IIS_TX_DAC0,
++	VBC_MUX_IIS_TX_DAC1,
++	VBC_MUX_IIS_TX_DAC2,
++	VBC_MUX_IIS_TX_ID_MAX,
++};
++
++enum VBC_MUX_IIS_RX_ID_E {
++	VBC_MUX_IIS_RX_ADC0,
++	VBC_MUX_IIS_RX_ADC1,
++	VBC_MUX_IIS_RX_ADC2,
++	VBC_MUX_IIS_RX_ADC3,
++	VBC_MUX_IIS_RX_ID_MAX,
++};
++
++/* SND_KCTL_TYPE_IIS_PORT_DO */
++enum VBC_MUX_IIS_PORT_ID_E {
++	VBC_IIS_PORT_IIS0,
++	VBC_IIS_PORT_IIS1,
++	VBC_IIS_PORT_IIS2,
++	VBC_IIS_PORT_IIS3,
++	VBC_IIS_PORT_MST_IIS0,
++	VBC_IIS_PORT_ID_MAX,
++};
++
++enum VBC_IIS_PORT_DO_VAL {
++	IIS_DO_VAL_DAC0,
++	IIS_DO_VAL_DAC1,
++	IIS_DO_VAL_DAC2,
++	IIS_DO_VAL_MAX,
++};
++
++struct vbc_mux_iis_tx {
++	enum VBC_MUX_IIS_TX_ID_E id;
++	enum VBC_MUX_IIS_PORT_ID_E val;
++};
++
++struct vbc_mux_iis_rx {
++	enum VBC_MUX_IIS_RX_ID_E id;
++	enum VBC_MUX_IIS_PORT_ID_E val;
++};
++
++struct vbc_mux_iis_port_do {
++	enum VBC_MUX_IIS_PORT_ID_E id;
++	enum VBC_IIS_PORT_DO_VAL val;
++};
++
++/* SND_KCTL_TYPE_ADDER */
++enum VBC_ADDER_ID_E {
++	VBC_ADDER_OFLD,
++	VBC_ADDER_FM_DAC0,
++	VBC_ADDER_ST_DAC0,
++	VBC_ADDER_MAX
++};
++
++enum VBC_ADDER_MODE_E {
++	ADDER_MOD_IGNORE = 0,
++	ADDER_MOD_ADD,
++	ADDER_MOD_MINUS,
++	ADDER_MOD_MAX,
++};
++
++struct vbc_adder_para {
++	enum VBC_ADDER_ID_E adder_id;
++	enum VBC_ADDER_MODE_E adder_mode_l;
++	enum VBC_ADDER_MODE_E adder_mode_r;
++};
++
++/* SND_KCTL_TYPE_VOLUME no struct define */
++
++/* SND_KCTL_TYPE_LOOPBACK_TYPE */
++enum VBC_LOOPBACK_TYPE_E {
++	VBC_LOOPBACK_ADDA,
++	/*echo cancellation, noise cancellation etc*/
++	VBC_LOOPBACK_AD_ULDL_DA_PROCESS,
++	VBC_LOOPBACK_AD_UL_ENCODE_DECODE_DL_DA_PROCESS,
++	VBC_LOOPBACK_TYPE_MAX,
++};
++
++struct vbc_loopback_para {
++	enum VBC_LOOPBACK_TYPE_E loopback_type;
++	int voice_fmt;
++	int amr_rate;
++	int loop_mode;
++};
++
++/* SND_KCTL_TYPE_DATAPATH */
++enum VBC_DATAPATH_ID_E {
++	VBC_DAC0_DP_EN,
++	VBC_DAC1_DP_EN,
++	VBC_DAC2_DP_EN,
++	VBC_ADC0_DP_EN,
++	VBC_ADC1_DP_EN,
++	VBC_ADC2_DP_EN,
++	VBC_ADC3_DP_EN,
++	VBC_OFLD_DP_EN,
++	VBC_FM_DP_EN,
++	VBC_ST_DP_EN,
++	VBC_DP_EN_MAX,
++};
++
++struct vbc_dp_en_para {
++	int id;
++	u16 enable;
++};
++
++/* SND_KCTL_TYPE_CALL_MUTE */
++enum CALL_MUTE_ID {
++	VBC_UL_MUTE,
++	VBC_DL_MUTE,
++	VBC_MUTE_MAX,
++};
++
++struct call_mute_para {
++	enum CALL_MUTE_ID id;
++	u32 mute;
++};
++
++/*
++ * SND_KCTL_TYPE_IIS_TX_WIDTH_SEL
++ * SND_KCTL_TYPE_IIS_TX_LRMOD_SEL
++ * SND_KCTL_TYPE_IIS_RX_WIDTH_SEL
++ * SND_KCTL_TYPE_IIS_RX_LRMOD_SEL
++ */
++enum IIS_TX_RX_WD_VAL {
++	WD_16BIT,
++	WD_24BIT,
++	IIS_WD_MAX,
++};
++
++enum IIS_TX_RX_LR_MOD_VAL {
++	LEFT_HIGH,
++	RIGHT_HIGH,
++	LR_MOD_MAX,
++};
++
++struct vbc_iis_tx_wd_para {
++	enum VBC_MUX_IIS_TX_ID_E id;
++	enum IIS_TX_RX_WD_VAL value;
++};
++
++struct vbc_iis_tx_lr_mod_para {
++	enum VBC_MUX_IIS_TX_ID_E id;
++	enum IIS_TX_RX_LR_MOD_VAL value;
++};
++
++struct vbc_iis_rx_wd_para {
++	enum VBC_MUX_IIS_RX_ID_E id;
++	enum IIS_TX_RX_WD_VAL value;
++};
++
++struct vbc_iis_rx_lr_mod_para {
++	enum VBC_MUX_IIS_RX_ID_E id;
++	enum IIS_TX_RX_LR_MOD_VAL value;
++};
++
++/* SND_KCTL_TYPE_VBC_IIS_MASTER_START */
++struct vbc_iis_master_para {
++	u32 vbc_startup_reload;
++	u32 enable;
++};
++
++/* SND_KCTL_TYPE_SBCPARA_SET */
++struct sbcenc_param_t {
++	int32_t SBCENC_Mode;
++	int32_t SBCENC_Blocks;
++	int32_t SBCENC_SubBands;
++	int32_t SBCENC_SamplingFreq;
++	int32_t SBCENC_AllocMethod;
++	int32_t SBCENC_min_Bitpool;
++	int32_t SBCENC_max_Bitpool;
++};
++
++/* SND_KCTL_TYPE_MAIN_MIC_PATH_FROM */
++enum VBC_DSP_USED_MAINMIC_TYPE {
++	MAINMIC_USED_DSP_NORMAL_ADC,
++	MAINMIC_USED_DSP_REF_ADC,
++	MAINMIC_USED_MAINMIC_TYPE_MAX,
++};
++
++enum VBC_MAINMIC_PATH_VAL {
++	MAINMIC_FROM_LEFT,
++	MAINMIC_FROM_RIGHT,
++	MAINMIC_FROM_MAX,
++};
++
++struct mainmic_from_para {
++	enum VBC_DSP_USED_MAINMIC_TYPE type;
++	enum VBC_MAINMIC_PATH_VAL main_mic_from;
++};
++
++/*
++ * SND_KCTL_TYPE_EXT_INNER_IIS_MST_SEL
++ * selection for vbc iis master from which iis controler.
++ */
++enum VBC_IIS_MST_SEL_ID {
++	IIS_MST_SEL_0,
++	IIS_MST_SEL_1,
++	IIS_MST_SEL_2,
++	IIS_MST_SEL_3,
++	IIS_MST_SEL_ID_MAX,
++};
++
++enum VBC_MASTER_TYPE_VAL {
++	VBC_MASTER_EXTERNAL,
++	VBC_MASTER_INTERNAL,
++	VBC_MASTER_TYPE_MAX,
++};
++
++struct vbc_iis_mst_sel_para {
++	enum VBC_IIS_MST_SEL_ID id;
++	enum VBC_MASTER_TYPE_VAL mst_type;
++};
++
++/* SND_KCTL_TYPE_VOICE_MIX_UL */
++struct vbc_voice_pcm_play_t {
++	u16 mix_pcm_enable;
++	u16 mix_pcm_mode;
++};
++
++/**********************************************************************
++
++ * define for SND_VBC_DSP_FUNC_STARTUP / SND_VBC_DSP_FUNC_SHUTDOWN
++ ******************************************************************/
++enum {
++	VBC_DAI_ID_NORMAL_AP01 = 0,
++	VBC_DAI_ID_NORMAL_AP23,
++	VBC_DAI_ID_CAPTURE_DSP,
++	VBC_DAI_ID_FAST_P,
++	VBC_DAI_ID_OFFLOAD,
++	VBC_DAI_ID_VOICE,
++	VBC_DAI_ID_VOIP,
++	VBC_DAI_ID_FM,
++	VBC_DAI_ID_LOOP,
++	VBC_DAI_ID_PCM_A2DP,
++	VBC_DAI_ID_OFFLOAD_A2DP,
++	VBC_DAI_ID_BT_CAPTURE_AP,
++	VBC_DAI_ID_FM_CAPTURE_AP,
++	VBC_DAI_ID_VOICE_CAPTURE,
++	VBC_DAI_ID_FM_CAPTURE_DSP,
++	VBC_DAI_ID_BT_SCO_CAPTURE_DSP,
++	VBC_DAI_ID_FM_DSP,
++	VBC_DAI_ID_VOICE_PCM_P,
++	VBC_DAI_ID_HFP,
++	VBC_DAI_ID_RECOGNISE_CAPTURE,
++	VBC_DAI_ID_MAX
++};
++
++enum VBC_DA_ID_E {
++	VBC_DA0,
++	VBC_DA1,
++	VBC_DA2,
++	VBC_DA_MAX,
++};
++
++enum VBC_AD_ID_E {
++	VBC_AD0,
++	VBC_AD1,
++	VBC_AD2,
++	VBC_AD3,
++	VBC_TDM,
++	VBC_AD_MAX,
++};
++
++#define VBC_DMIC_ADC_ID_SHIFT 8
++
++/* bit8 DMIC0_L, bit9 DMIC0_R, bit10 DMIC1_L, bit11 DMIC1_R */
++enum VBC_DMIC_SEL_E {
++	VBC_DMIC_NONE,
++	VBC_DMIC_0L,
++	VBC_DMIC_0R,
++	VBC_DMIC_0L_0R,
++	VBC_DMIC_1L,
++	VBC_DMIC_0L_1L,
++	VBC_DMIC_0R_1L,
++	VBC_DMIC_0L_0R_1L,
++	VBC_DMIC_1R,
++	VBC_DMIC_0L_1R,
++	VBC_DMIC_0R_1R,
++	VBC_DMIC_0L_0R_1R,
++	VBC_DMIC_1L_1R,
++	VBC_DMIC_0L_1L_1R,
++	VBC_DMIC_0R_1L_1R,
++	VBC_DMIC_0L_0R_1L_1R,
++	VBC_DMIC_MAX,
++};
++
++struct snd_pcm_stream_info {
++	char name[32];
++	int id;
++	int stream;
++};
++
++struct ivsense_smartpa_t {
++	int32_t enable;
++	int32_t iv_adc_id;
++};
++
++#define STARTUP_RESERVED_CNT 8
++struct snd_pcm_startup_paras {
++	enum VBC_DA_ID_E dac_id;
++	enum VBC_AD_ID_E adc_id;
++	enum VBC_AD_ID_E ref_adc_id;
++	struct vbc_mux_adc_source adc_source[VBC_MUX_ADC_SOURCE_MAX];
++	struct vbc_mux_dac_out dac_out[VBC_MUX_DAC_OUT_MAX];
++	struct vbc_mux_iis_tx mux_tx[VBC_MUX_IIS_TX_ID_MAX];
++	struct vbc_mux_iis_rx mux_rx[VBC_MUX_IIS_RX_ID_MAX];
++	struct vbc_mux_iis_port_do iis_do[VBC_IIS_PORT_ID_MAX];
++	struct vbc_iis_tx_wd_para tx_wd[VBC_MUX_IIS_TX_ID_MAX];
++	struct vbc_iis_tx_lr_mod_para tx_lr_mod[VBC_MUX_IIS_TX_ID_MAX];
++	struct vbc_iis_rx_wd_para rx_wd[VBC_MUX_IIS_RX_ID_MAX];
++	struct vbc_iis_rx_lr_mod_para rx_lr_mod[VBC_MUX_IIS_RX_ID_MAX];
++	struct vbc_loopback_para loopback_para;
++	struct vbc_iis_master_para iis_master_para;
++	struct vbc_mute_dg_para mdg_para[VBC_MDG_MAX];
++	struct vbc_smthdg_module smthdg_modle[VBC_SMTHDG_MAX];
++	struct vbc_mixerdg_para mixerdg_para[VBC_MIXERDG_MAX];
++	u32 mixerdg_step;
++	struct vbc_mixer_para mixer_para[VBC_MIXER_MAX];
++	struct sbcenc_param_t sbcenc_para;
++	struct ivsense_smartpa_t ivs_smtpa;
++	struct vbc_iis_mst_sel_para mst_sel_para[IIS_MST_SEL_ID_MAX];
++	u16 voice_record_type;
++};
++
++struct sprd_vbc_stream_startup_shutdown {
++	struct snd_pcm_stream_info stream_info;
++	struct snd_pcm_startup_paras startup_para;
++};
++
++/**********************************************************
++ * define for SND_VBC_DSP_FUNC_HW_PARAMS
++ *********************************************************/
++struct snd_pcm_hw_paras {
++	u32 channels;
++	u32 rate;
++	u32 format;
++};
++
++struct sprd_vbc_stream_hw_paras {
++	struct snd_pcm_stream_info stream_info;
++	struct snd_pcm_hw_paras hw_params_info;
++};
++
++/**********************************************************
++ * define for SND_VBC_DSP_FUNC_HW_TRIGGER
++ *********************************************************/
++struct sprd_vbc_stream_trigger {
++	struct snd_pcm_stream_info stream_info;
++	int pcm_trigger_cmd;
++};
++
++#define VBC_PROFILE_FIRMWARE_MAGIC_LEN 16
++#define VBC_PROFILE_FIRMWARE_MAGIC_ID ("audio_profile")
++#define VBC_PROFILE_CNT_MAX 0x0fffffff
++#define AUD_FIRMWARE_PATHNAME_LEN_MAX 256
++
++/* header of the data */
++struct vbc_fw_header {
++	char magic[VBC_PROFILE_FIRMWARE_MAGIC_LEN];
++	u32 num_mode;
++	u32 len_mode;
++};
++
++
++/* Minimal AP<->AGDSP shared-message layout (20 bytes on the wire). */
++struct aud_smsg {
++	u16 command;
++	u16 channel;
++	u32 parameter0;
++	u32 parameter1;
++	u32 parameter2;
++	u32 parameter3;
++} __packed;
++
++enum {
++	AMSG_CH_VBC_CTL = 0,
++	AMSG_CH_MP3_OFFLOAD,
++	AMSG_CH_DSP_ASSERT_CTL,
++	AMSG_CH_DSP_PCM,
++	AMSG_CH_DSP_LOG,
++	AMSG_CH_DSP_MEM,
++	AMSG_CH_MP3_OFFLOAD_DRAIN,
++	AMSG_CH_DSP_GET_PARAM_FROM_SMSG_NOREPLY,
++	AMSG_CH_EFFECT_OFFLOAD,
++	AMSG_CH_RECORD_PROCESS,
++	AMSG_CH_DVFS,
++	AMSG_CH_DSP_BTHAL,
++	AMSG_CH_NR,
++};
++
++enum SND_VBC_PROFILE_USE_E {
++	SND_VBC_PROFILE_START = 0,
++	SND_VBC_PROFILE_AUDIO_STRUCTURE = SND_VBC_PROFILE_START,
++	SND_VBC_PROFILE_DSP,
++	SND_VBC_PROFILE_NXP,
++	SND_VBC_PROFILE_IVS_SMARTPA,
++	SND_VBC_PROFILE_MAX
++};
++
++#define AUDIO_SMSG_RINGHDR_SIZE 16
++#define AGDSP_BOOT_OK 0xbeee
++
++#endif /* __UDX710_VBC_H */
+diff --git a/sound/soc/sprd/udx710-voice.c b/sound/soc/sprd/udx710-voice.c
+new file mode 100644
+--- /dev/null
++++ b/sound/soc/sprd/udx710-voice.c
+@@ -0,0 +1,2508 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal UDX710/SY108 AGDSP voice PCM driver.
++ *
++ * This driver intentionally does not use the large vendor ASoC/DPCM stack.
++ * It owns only the pieces needed for one bidirectional voice PCM:
++ *   - AGDSP power-up and firmware start
++ *   - the AP<->AGDSP shared-message doorbell
++ *   - the small VBC command subset used by voice capture/playback
++ *   - MCDT CH2 ADC capture (downlink) and CH1 DAC playback (uplink inject)
++ *
++ * The hardware contract is documented in
++ * agdsp-bidirectional-voice-deep-dive.md.  The listen-only variant is selected
++ * with the "sprd,listen-only" DT property; it exposes capture only.
++ */
++
++#define pr_fmt(fmt) "udx710-voice: " fmt
++
++#include <linux/bitops.h>
++#include <linux/completion.h>
++#include <linux/device.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/dmaengine.h>
++#include <linux/dma/sprd-dma.h>
++#include <linux/err.h>
++#include <linux/fs.h>
++#include <linux/io.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++#include <linux/log2.h>
++#include <linux/mailbox_client.h>
++#include <linux/memremap.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/sched/signal.h>
++#include <linux/slab.h>
++#include <linux/spinlock.h>
++#include <linux/string.h>
++#include <linux/uio.h>
++#include <linux/vmalloc.h>
++
++#include <sound/core.h>
++#include <sound/control.h>
++#include <sound/pcm.h>
++#include <sound/pcm_params.h>
++
++struct sprd_mcdt_chan;
++int sprd_mcdt_chan_dma_start(struct sprd_mcdt_chan *chan);
++
++#include "sprd-mcdt.h"
++#include "udx710-vbc.h"
++
++#define VOICE_MAX_PERIODS		32
++#define VOICE_MAX_BUFFER_BYTES		0x40000
++#define VOICE_DDR32_HALF		0x40000
++#define VOICE_CMD_TIMEOUT_MS		15000
++#define VOICE_BOOT_TIMEOUT_MS		5000
++#define VOICE_AGDSP_BOOT_OFFSET		0x80
++#define VOICE_MCDT_ADC_CHANNEL		2
++#define VOICE_MCDT_DAC_CHANNEL		1
++#define VOICE_MCDT_ADC_UID		12
++#define VOICE_MCDT_DAC_UID		6
++#define VOICE_MCDT_ADC_WATERMARK	160
++#define VOICE_MCDT_DAC_WATERMARK	320
++#define VOICE_DMA_FRAGMENT_BYTES	640
++#define VOICE_AUDCP_AHB_GATES		(BIT(6) | BIT(12) | BIT(13) | \
++					 BIT(14) | BIT(17) | BIT(19))
++
++enum voice_boot_ctrl {
++	VOICE_BOOT_SYS_SHUTDOWN,
++	VOICE_BOOT_CORE_SHUTDOWN,
++	VOICE_BOOT_DEEP_SLEEP,
++	VOICE_BOOT_CORE_RESET,
++	VOICE_BOOT_SYS_RESET,
++	VOICE_BOOT_RESET_SEL,
++	VOICE_BOOT_SYS_STATUS,
++	VOICE_BOOT_CORE_STATUS,
++	VOICE_BOOT_SLEEP_STATUS,
++	VOICE_BOOT_BOOTPROTECT,
++	VOICE_BOOT_BOOTVECTOR,
++	VOICE_BOOT_BOOTADDRESSSEL,
++	VOICE_BOOT_CTRL_MAX,
++};
++
++static const char * const voice_boot_names[VOICE_BOOT_CTRL_MAX] = {
++	[VOICE_BOOT_SYS_SHUTDOWN] = "sysshutdown",
++	[VOICE_BOOT_CORE_SHUTDOWN] = "coreshutdown",
++	[VOICE_BOOT_DEEP_SLEEP] = "deepsleep",
++	[VOICE_BOOT_CORE_RESET] = "corereset",
++	[VOICE_BOOT_SYS_RESET] = "sysreset",
++	[VOICE_BOOT_RESET_SEL] = "reset_sel",
++	[VOICE_BOOT_SYS_STATUS] = "sysstatus",
++	[VOICE_BOOT_CORE_STATUS] = "corestatus",
++	[VOICE_BOOT_SLEEP_STATUS] = "sleepstatus",
++	[VOICE_BOOT_BOOTPROTECT] = "bootprotect",
++	[VOICE_BOOT_BOOTVECTOR] = "bootvector",
++	[VOICE_BOOT_BOOTADDRESSSEL] = "bootaddress_sel",
++};
++
++struct voice_boot_ctrl_map {
++	struct regmap *map;
++	u32 reg;
++	u32 mask;
++};
++
++struct voice_profile {
++	const char *name;
++	void *data;
++	size_t bytes;
++	struct vbc_fw_header hdr;
++	u32 mode;
++	bool loaded;
++	bool selected;
++};
++
++struct voice_stream;
++
++struct voice_dma_period {
++	struct voice_stream *stream;
++	unsigned int index;
++};
++
++struct voice_stream {
++	struct udx710_voice *voice;
++	struct snd_pcm_substream *substream;
++	struct dma_chan *dma;
++	struct sprd_mcdt_chan *mcdt;
++	enum dma_transfer_direction direction;
++	const char *dma_name;
++	u32 mcdt_channel;
++	u32 mcdt_watermark;
++	u32 dma_uid;
++	u32 region_offset;
++	u32 region_size;
++	struct scatterlist sg[VOICE_MAX_PERIODS];
++	struct voice_dma_period period[VOICE_MAX_PERIODS];
++	struct work_struct resubmit_work;
++	struct work_struct playback_start_work;
++	struct delayed_work playback_work;
++	struct delayed_work capture_work;
++	unsigned int completed_periods;
++	unsigned int periods;
++	unsigned int hw_period;
++	unsigned int submit_period;
++	unsigned int in_flight;
++	size_t ready_bytes;
++	u32 period_bytes;
++	u32 rate;
++	snd_pcm_uframes_t hw_ptr;
++	bool configured;
++	bool dsp_started;
++	bool running;
++	bool dma_started;
++	spinlock_t lock;
++	spinlock_t submit_lock;
++};
++
++struct udx710_voice {
++	struct device *dev;
++	struct snd_card *card;
++	struct snd_pcm *pcm;
++
++	struct mutex lock;
++	struct mutex cmd_lock;
++	spinlock_t smsg_lock;
++
++	struct voice_boot_ctrl_map boot[VOICE_BOOT_CTRL_MAX];
++	unsigned int boot_num;
++
++	void __iomem *audio_mem;
++	phys_addr_t audio_mem_phys;
++	size_t audio_mem_size;
++	void __iomem *dsp_mem;
++	phys_addr_t dsp_mem_phys;
++	size_t dsp_mem_size;
++	void __iomem *aon_mem;
++	phys_addr_t aon_mem_phys;
++	size_t aon_mem_size;
++
++	void __iomem *cmd;
++	phys_addr_t cmd_phys;
++	size_t cmd_size;
++	void __iomem *smsg;
++	phys_addr_t smsg_phys;
++	size_t smsg_size;
++	void __iomem *ddr32;
++	void __iomem *ddr32_wc;
++	phys_addr_t ddr32_phys;
++	size_t ddr32_size;
++	void __iomem *shm[3];
++	phys_addr_t shm_phys[3];
++	size_t shm_size[3];
++
++	void __iomem *tx_ring;
++	void __iomem *rx_ring;
++	void __iomem *tx_read;
++	void __iomem *tx_write;
++	void __iomem *rx_read;
++	void __iomem *rx_write;
++	u32 tx_slots;
++	u32 rx_slots;
++
++	struct mbox_client mbox_client;
++	struct mbox_chan *mbox;
++	struct completion boot_done;
++	struct completion cmd_done;
++	u16 waiting_cmd;
++	bool have_reply;
++	struct aud_smsg reply;
++
++	struct regmap *ap_access_map;
++	u32 ap_access_reg;
++	u32 ap_access_mask;
++	struct regmap *audcp_ahb_map;
++	struct regmap *pmu_sleep_map;
++	u32 pmu_sleep_reg;
++	u32 pmu_sleep_mask;
++	struct regmap *sleep_status_map;
++	u32 sleep_status_reg;
++	u32 sleep_status_mask;
++	struct regmap *pwr_status4_map;
++	u32 pwr_status4_reg;
++	u32 pwr_status4_mask;
++	struct regmap *pwr_status3_map;
++	u32 pwr_status3_reg;
++	u32 pwr_status3_mask;
++
++	bool ready;
++	bool running;
++	bool listen_only;
++	bool voice_scene;
++	bool cmd_fault;
++	unsigned int open_count;
++	size_t firmware_pos;
++	u32 capture_type;
++	u32 scene_capture_type;
++	u32 play_mode;
++	u32 profile_mode[SND_VBC_PROFILE_MAX];
++	struct voice_profile profiles[SND_VBC_PROFILE_MAX];
++	struct voice_stream capture;
++	struct voice_stream playback;
++};
++
++static inline int voice_pcm_to_vbc_rate(unsigned int rate)
++{
++	switch (rate) {
++	case 8000:
++		return SRC_MODE_8000;
++	case 16000:
++		return SRC_MODE_16000;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int voice_boot_read(struct udx710_voice *v, unsigned int index, u32 *value)
++{
++	u32 raw;
++	int ret;
++
++	if (index >= v->boot_num || !v->boot[index].mask)
++		return -EINVAL;
++	ret = regmap_read(v->boot[index].map, v->boot[index].reg, &raw);
++	if (!ret)
++		*value = (raw & v->boot[index].mask) >> __ffs(v->boot[index].mask);
++	return ret;
++}
++
++static int voice_boot_write(struct udx710_voice *v, unsigned int index, u32 value)
++{
++	u32 mask, shifted;
++	u64 wide;
++	int ret;
++
++	if (index >= v->boot_num || !(mask = v->boot[index].mask))
++		return -EINVAL;
++	wide = (u64)value << __ffs(mask);
++	if (wide > U32_MAX || (wide & ~mask))
++		return -ERANGE;
++	shifted = wide;
++	ret = regmap_update_bits(v->boot[index].map, v->boot[index].reg, mask, shifted);
++	return ret;
++}
++
++static int voice_boot_boolean(struct udx710_voice *v, unsigned int index, bool set)
++{
++	u32 mask;
++
++	if (index >= v->boot_num || !(mask = v->boot[index].mask))
++		return -EINVAL;
++	return voice_boot_write(v, index, set ? mask >> __ffs(mask) : 0);
++}
++
++static int voice_boot_wait(struct udx710_voice *v, u32 state)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(5000);
++	u32 value;
++	int ret;
++
++	for (;;) {
++		ret = voice_boot_read(v, VOICE_BOOT_SYS_STATUS, &value);
++		if (ret || value == state)
++			return ret;
++		if (time_after_eq(jiffies, deadline))
++			return -ETIMEDOUT;
++		usleep_range(1000, 2000);
++	}
++}
++
++static int voice_boot_stopped(struct udx710_voice *v)
++{
++	static const unsigned int asserted[] = {
++		VOICE_BOOT_CORE_RESET, VOICE_BOOT_SYS_RESET,
++		VOICE_BOOT_SYS_SHUTDOWN, VOICE_BOOT_CORE_SHUTDOWN,
++	};
++	u32 state, raw;
++	unsigned int index;
++	int ret;
++
++	ret = voice_boot_read(v, VOICE_BOOT_SYS_STATUS, &state);
++	if (ret || state != 7)
++		return ret ? ret : -EBUSY;
++	for (index = 0; index < ARRAY_SIZE(asserted); index++) {
++		unsigned int control = asserted[index];
++
++		ret = regmap_read(v->boot[control].map, v->boot[control].reg, &raw);
++		if (ret || (raw & v->boot[control].mask) != v->boot[control].mask)
++			return ret ? ret : -EBUSY;
++	}
++	ret = voice_boot_read(v, VOICE_BOOT_RESET_SEL, &state);
++	if (ret || state)
++		return ret ? ret : -EBUSY;
++	ret = voice_boot_read(v, VOICE_BOOT_SYS_STATUS, &state);
++	return ret ? ret : (state == 7 ? 0 : -EBUSY);
++}
++
++static int voice_boot_stop(struct udx710_voice *v)
++{
++	static const unsigned int controls[] = {
++		VOICE_BOOT_CORE_RESET, VOICE_BOOT_SYS_RESET,
++		VOICE_BOOT_DEEP_SLEEP, VOICE_BOOT_SYS_SHUTDOWN,
++		VOICE_BOOT_CORE_SHUTDOWN,
++	};
++	unsigned int index;
++	int ret, error;
++
++	error = voice_boot_write(v, VOICE_BOOT_RESET_SEL, 0);
++	for (index = 0; index < ARRAY_SIZE(controls); index++) {
++		ret = voice_boot_boolean(v, controls[index], true);
++		if (ret && controls[index] != VOICE_BOOT_DEEP_SLEEP && !error)
++			error = ret;
++	}
++	/* 不死等 SYS_STATUS==7：本板该状态不可靠，等满 5s 只会白耗。 */
++	return error;
++}
++
++static int voice_boot_start(struct udx710_voice *v)
++{
++	u64 vector, key;
++	u32 mask, actual;
++	int ret;
++
++	if (!v->dsp_mem || !v->firmware_pos)
++		return -ENODATA;
++	ret = voice_boot_stopped(v);
++	if (ret) {
++		/* 热重启：未确认停机则强制走一遍完整 stop 序列，短暂延后
++		 * 即重新引导（stop 失败时放弃本次引导防半开机状态） */
++		ret = voice_boot_stop(v);
++		if (ret)
++			return ret;
++		usleep_range(1000, 2000);
++	}
++	if (v->boot_num < VOICE_BOOT_BOOTADDRESSSEL + 1)
++		return -EINVAL;
++
++	regmap_update_bits(v->boot[VOICE_BOOT_SYS_SHUTDOWN].map,
++			   v->boot[VOICE_BOOT_SYS_SHUTDOWN].reg, BIT(24), 0);
++	regmap_update_bits(v->boot[VOICE_BOOT_DEEP_SLEEP].map,
++			   v->boot[VOICE_BOOT_DEEP_SLEEP].reg, BIT(5), 0);
++
++	ret = voice_boot_boolean(v, VOICE_BOOT_SYS_SHUTDOWN, false);
++	if (!ret)
++		ret = voice_boot_boolean(v, VOICE_BOOT_CORE_SHUTDOWN, false);
++	if (!ret)
++		ret = voice_boot_boolean(v, VOICE_BOOT_DEEP_SLEEP, false);
++	if (!ret)
++		ret = voice_boot_wait(v, 0);
++	if (ret)
++		return ret;
++	if (v->audcp_ahb_map) {
++		ret = regmap_update_bits(v->audcp_ahb_map, 0,
++					 VOICE_AUDCP_AHB_GATES,
++					 VOICE_AUDCP_AHB_GATES);
++		if (ret)
++			return ret;
++	}
++
++	mask = v->boot[VOICE_BOOT_BOOTPROTECT].mask;
++	key = 0x9620ULL << __ffs(mask);
++	if (key > U32_MAX || (key & ~mask))
++		return -ERANGE;
++	ret = regmap_write(v->boot[VOICE_BOOT_BOOTPROTECT].map,
++			   v->boot[VOICE_BOOT_BOOTPROTECT].reg, key);
++	if (!ret)
++		ret = regmap_read(v->boot[VOICE_BOOT_BOOTPROTECT].map,
++				  v->boot[VOICE_BOOT_BOOTPROTECT].reg, &actual);
++	if (ret)
++		return ret;
++
++	vector = ((u64)v->dsp_mem_phys + VOICE_AGDSP_BOOT_OFFSET) >> 1;
++	if (vector > U32_MAX)
++		return -ERANGE;
++	ret = voice_boot_write(v, VOICE_BOOT_BOOTVECTOR, vector);
++	if (!ret)
++		ret = voice_boot_boolean(v, VOICE_BOOT_BOOTADDRESSSEL, true);
++	if (!ret)
++		ret = voice_boot_boolean(v, VOICE_BOOT_CORE_RESET, false);
++	if (!ret)
++		ret = voice_boot_boolean(v, VOICE_BOOT_SYS_RESET, false);
++	return ret;
++}
++
++static int voice_parse_boot_controls(struct udx710_voice *v)
++{
++	struct device_node *np;
++	struct of_phandle_args args;
++	unsigned int index;
++	int ret;
++
++	np = of_find_compatible_node(NULL, NULL, "sprd,orca-audcp-boot");
++	if (!np)
++		return -ENODEV;
++	for (index = 0; index < VOICE_BOOT_CTRL_MAX; index++) {
++		int arg_index = of_property_match_string(np, "syscon-names",
++							 voice_boot_names[index]);
++
++		if (arg_index < 0) {
++			ret = arg_index;
++			goto put;
++		}
++		ret = of_parse_phandle_with_fixed_args(np, "syscons", 2,
++						       arg_index, &args);
++		if (ret)
++			goto put;
++		if (args.args_count != 2 || !args.args[1]) {
++			of_node_put(args.np);
++			ret = -EINVAL;
++			goto put;
++		}
++		v->boot[index].map = syscon_node_to_regmap(args.np);
++		v->boot[index].reg = args.args[0];
++		v->boot[index].mask = args.args[1];
++		of_node_put(args.np);
++		if (IS_ERR(v->boot[index].map)) {
++			ret = PTR_ERR(v->boot[index].map);
++			goto put;
++		}
++		v->boot_num = index + 1;
++	}
++	ret = 0;
++put:
++	of_node_put(np);
++	return ret;
++}
++
++static int voice_parse_agdsp_access(struct udx710_voice *v)
++{
++	static const char * const names[] = {
++		"ap_access_ena", "audcp_pmu_sleep_ctrl", "audcp_pmu_slp_status",
++		"audcp_pmu_pwr_status4", "audcp_pmu_pwr_status3",
++	};
++	struct device_node *np;
++	struct of_phandle_args args;
++	struct regmap **maps[5] = {
++		&v->ap_access_map, &v->pmu_sleep_map, &v->sleep_status_map,
++		&v->pwr_status4_map, &v->pwr_status3_map,
++	};
++	u32 *regs[5] = {
++		&v->ap_access_reg, &v->pmu_sleep_reg, &v->sleep_status_reg,
++		&v->pwr_status4_reg, &v->pwr_status3_reg,
++	};
++	u32 *masks[5] = {
++		&v->ap_access_mask, &v->pmu_sleep_mask, &v->sleep_status_mask,
++		&v->pwr_status4_mask, &v->pwr_status3_mask,
++	};
++	unsigned int index;
++	int ret;
++
++	np = of_find_compatible_node(NULL, NULL, "sprd,agdsp-access");
++	if (!np)
++		return -ENODEV;
++	for (index = 0; index < ARRAY_SIZE(names); index++) {
++		int arg_index = of_property_match_string(np, "syscon-names", names[index]);
++
++		if (arg_index < 0) {
++			ret = arg_index;
++			goto put;
++		}
++		ret = of_parse_phandle_with_fixed_args(np, "syscons", 2, arg_index, &args);
++		if (ret)
++			goto put;
++		if (args.args_count != 2 || !args.args[1]) {
++			of_node_put(args.np);
++			ret = -EINVAL;
++			goto put;
++		}
++		*maps[index] = syscon_node_to_regmap(args.np);
++		*regs[index] = args.args[0];
++		*masks[index] = args.args[1];
++		of_node_put(args.np);
++		if (IS_ERR(*maps[index])) {
++			ret = PTR_ERR(*maps[index]);
++			goto put;
++		}
++	}
++	ret = 0;
++put:
++	of_node_put(np);
++	return ret;
++}
++
++static int voice_parse_audcp_ahb(struct udx710_voice *v)
++{
++	struct device_node *np;
++
++	np = of_find_compatible_node(NULL, NULL,
++				     "sprd,udx710-audcp-ahb-syscon");
++	if (!np)
++		return -ENODEV;
++	v->audcp_ahb_map = syscon_node_to_regmap(np);
++	of_node_put(np);
++	return IS_ERR(v->audcp_ahb_map) ? PTR_ERR(v->audcp_ahb_map) : 0;
++}
++
++static int voice_access_enable(struct udx710_voice *v, bool enable)
++{
++	u32 value = enable ? v->ap_access_mask : 0;
++	int ret;
++
++	if (!v->ap_access_map || !v->ap_access_mask)
++		return 0;
++	ret = regmap_update_bits(v->ap_access_map, v->ap_access_reg,
++				 v->ap_access_mask, value);
++	if (ret)
++		return ret;
++	if (v->pmu_sleep_map && v->pmu_sleep_mask)
++		regmap_update_bits(v->pmu_sleep_map, v->pmu_sleep_reg,
++				   v->pmu_sleep_mask, 0);
++	return 0;
++}
++
++static int voice_mem_region(struct device_node *np, unsigned int index,
++			    phys_addr_t *phys, size_t *size)
++{
++	struct device_node *mem;
++	struct resource res;
++	int ret;
++
++	mem = of_parse_phandle(np, "memory-region", index);
++	if (!mem)
++		return -ENOENT;
++	ret = of_address_to_resource(mem, 0, &res);
++	of_node_put(mem);
++	if (ret)
++		return ret;
++	*phys = res.start;
++	*size = resource_size(&res);
++	return 0;
++}
++
++static int voice_parse_memory(struct udx710_voice *v)
++{
++	struct device_node *np;
++	u32 value[2];
++	int ret;
++
++	np = of_find_compatible_node(NULL, NULL, "sprd,audio-mem-orca");
++	if (!np)
++		return -ENODEV;
++
++	ret = of_property_read_u32_array(np, "sprd,smsg-addr", value, 2);
++	if (ret)
++		goto put;
++	v->smsg_phys = value[0];
++	v->smsg_size = value[1];
++	ret = of_property_read_u32_array(np, "sprd,cmdaddr", value, 2);
++	if (ret)
++		goto put;
++	v->cmd_phys = value[0];
++	v->cmd_size = value[1];
++	ret = of_property_read_u32_array(np, "sprd,ddr32-dma", value, 2);
++	if (ret)
++		goto put;
++	v->ddr32_phys = value[0];
++	v->ddr32_size = min_t(u32, value[1], VOICE_MAX_BUFFER_BYTES * 2);
++
++	ret = of_property_read_u32_array(np, "sprd,shmaddr-aud-str", value, 2);
++	if (ret)
++		goto put;
++	v->shm_phys[SND_VBC_PROFILE_AUDIO_STRUCTURE] = value[0];
++	v->shm_size[SND_VBC_PROFILE_AUDIO_STRUCTURE] = value[1];
++	ret = of_property_read_u32_array(np, "sprd,shmaddr-dsp-vbc", value, 2);
++	if (ret)
++		goto put;
++	v->shm_phys[SND_VBC_PROFILE_DSP] = value[0];
++	v->shm_size[SND_VBC_PROFILE_DSP] = value[1];
++	ret = of_property_read_u32_array(np, "sprd,shmaddr-nxp", value, 2);
++	if (ret)
++		goto put;
++	v->shm_phys[SND_VBC_PROFILE_NXP] = value[0];
++	v->shm_size[SND_VBC_PROFILE_NXP] = value[1];
++	ret = of_property_read_u32_array(np, "sprd,audcp-aon-iram", value, 2);
++	if (ret)
++		goto put;
++	v->aon_mem_phys = value[0];
++	v->aon_mem_size = value[1];
++
++	ret = voice_mem_region(v->dev->of_node, 0, &v->audio_mem_phys,
++			       &v->audio_mem_size);
++	if (ret)
++		ret = voice_mem_region(np, 0, &v->audio_mem_phys,
++				       &v->audio_mem_size);
++	if (ret)
++		goto put;
++
++	{
++		struct device_node *boot;
++
++		boot = of_find_compatible_node(NULL, NULL, "sprd,orca-audcp-boot");
++		if (boot) {
++			ret = voice_mem_region(boot, 0, &v->dsp_mem_phys,
++					       &v->dsp_mem_size);
++			of_node_put(boot);
++		} else {
++			ret = -ENODEV;
++		}
++		if (ret)
++			ret = voice_mem_region(np, 1, &v->dsp_mem_phys,
++					       &v->dsp_mem_size);
++		if (ret)
++			goto put;
++	}
++put:
++	of_node_put(np);
++	return ret;
++}
++
++static int voice_map_memory(struct udx710_voice *v)
++{
++	if (!v->audio_mem_phys || !v->audio_mem_size || !v->dsp_mem_phys ||
++	    !v->dsp_mem_size)
++		return -EINVAL;
++	if (v->cmd_phys < v->audio_mem_phys ||
++	    v->cmd_phys + v->cmd_size > v->audio_mem_phys + v->audio_mem_size ||
++	    v->smsg_phys < v->audio_mem_phys ||
++	    v->smsg_phys + v->smsg_size > v->audio_mem_phys + v->audio_mem_size ||
++	    v->ddr32_phys < v->audio_mem_phys ||
++	    v->ddr32_phys + v->ddr32_size > v->audio_mem_phys + v->audio_mem_size)
++		return -ERANGE;
++
++	v->audio_mem = devm_ioremap(v->dev, v->audio_mem_phys,
++				    v->audio_mem_size);
++	if (!v->audio_mem)
++		return -ENOMEM;
++	v->dsp_mem = devm_ioremap(v->dev, v->dsp_mem_phys, v->dsp_mem_size);
++	if (!v->dsp_mem)
++		return -ENOMEM;
++	v->aon_mem = devm_ioremap(v->dev, v->aon_mem_phys, v->aon_mem_size);
++	if (!v->aon_mem)
++		return -ENOMEM;
++
++	v->cmd = v->audio_mem + (v->cmd_phys - v->audio_mem_phys);
++	v->smsg = v->audio_mem + (v->smsg_phys - v->audio_mem_phys);
++	v->ddr32 = v->audio_mem + (v->ddr32_phys - v->audio_mem_phys);
++	v->ddr32_wc = devm_ioremap_wc(v->dev, v->ddr32_phys, v->ddr32_size);
++	if (!v->ddr32_wc)
++		return -ENOMEM;
++	for (int index = 0; index <= SND_VBC_PROFILE_NXP; index++) {
++		if (v->shm_phys[index] < v->audio_mem_phys ||
++		    v->shm_phys[index] + v->shm_size[index] >
++			    v->audio_mem_phys + v->audio_mem_size)
++			return -ERANGE;
++		v->shm[index] = v->audio_mem +
++				(v->shm_phys[index] - v->audio_mem_phys);
++	}
++
++	if (v->smsg_size < AUDIO_SMSG_RINGHDR_SIZE)
++		return -EINVAL;
++	v->tx_slots = (v->smsg_size - AUDIO_SMSG_RINGHDR_SIZE) /
++		      (2 * sizeof(struct aud_smsg));
++	if (!v->tx_slots || !is_power_of_2(v->tx_slots))
++		return -EINVAL;
++	v->rx_slots = v->tx_slots;
++	v->tx_ring = v->smsg;
++	v->rx_ring = v->smsg + v->tx_slots * sizeof(struct aud_smsg);
++	v->tx_read = v->smsg + 2 * v->tx_slots * sizeof(struct aud_smsg);
++	v->tx_write = v->tx_read + 4;
++	v->rx_read = v->tx_read + 8;
++	v->rx_write = v->tx_read + 12;
++	return 0;
++}
++
++static void voice_rx_scan(struct udx710_voice *v)
++{
++	unsigned long flags;
++	u32 read, write;
++	u16 waiting;
++
++	spin_lock_irqsave(&v->smsg_lock, flags);
++	read = readl(v->rx_read);
++	write = readl(v->rx_write);
++	if (write - read > v->rx_slots)
++		write = read;
++	while (read != write) {
++		struct aud_smsg message;
++
++		rmb();
++		memcpy_fromio(&message,
++			      v->rx_ring + (read & (v->rx_slots - 1)) *
++						   sizeof(message),
++			      sizeof(message));
++		writel(read + 1, v->rx_read);
++		read++;
++		if (message.command == AGDSP_BOOT_OK &&
++		    message.channel == AGDSP_BOOT_OK &&
++		    message.parameter0 == AGDSP_BOOT_OK) {
++			v->ready = true;
++			complete(&v->boot_done);
++			continue;
++		}
++		waiting = READ_ONCE(v->waiting_cmd);
++		if (waiting && message.command == waiting) {
++			v->reply = message;
++			WRITE_ONCE(v->have_reply, true);
++			complete(&v->cmd_done);
++		}
++	}
++	spin_unlock_irqrestore(&v->smsg_lock, flags);
++}
++
++static void voice_mbox_rx(struct mbox_client *client, void *message)
++{
++	struct udx710_voice *v = container_of(client, struct udx710_voice,
++					      mbox_client);
++
++	voice_rx_scan(v);
++}
++
++static int voice_mbox_send_word(struct udx710_voice *v, u32 low, u32 high)
++{
++	u32 message[2] = { low, high };
++	int ret;
++
++	if (!v->mbox)
++		return -ENODEV;
++	ret = mbox_send_message(v->mbox, message);
++	return ret < 0 ? ret : 0;
++}
++
++static int voice_wake(struct udx710_voice *v)
++{
++	int ret;
++
++	ret = voice_access_enable(v, true);
++	if (ret)
++		return ret;
++	/* PMU 睡眠位在本板不可信：0x58c 上电后清零恒判"已醒"，门铃从不
++	 * 发出导致 cmd 11 timeout。无条件发一次 mailbox 唤醒门铃。 */
++	ret = voice_mbox_send_word(v, 100, 0);
++	if (ret)
++		return ret;
++	udelay(50);
++	return 0;
++}
++
++
++static int voice_mbox_init(struct udx710_voice *v)
++{
++	v->mbox_client.dev = v->dev;
++	v->mbox_client.rx_callback = voice_mbox_rx;
++	v->mbox_client.tx_block = false;
++	v->mbox = mbox_request_channel_byname(&v->mbox_client, "agdsp");
++	if (IS_ERR(v->mbox)) {
++		int ret = PTR_ERR(v->mbox);
++
++		v->mbox = NULL;
++		return ret;
++	}
++	return 0;
++}
++
++static int voice_send_raw_locked(struct udx710_voice *v, u16 channel, u16 command,
++				 u32 p0, u32 p1, u32 p2, s32 p3, bool wait,
++				 unsigned int timeout_ms)
++{
++	struct aud_smsg message = {
++		.command = command,
++		.channel = channel,
++		.parameter0 = p0,
++		.parameter1 = p1,
++		.parameter2 = p2,
++		.parameter3 = p3,
++	};
++	unsigned long flags;
++	u32 read, write;
++	u64 doorbell;
++	int ret;
++
++	if (!v->ready)
++		return -ENODEV;
++	if (v->cmd_fault)
++		return -EIO;
++	ret = voice_wake(v);
++	if (ret) {
++		dev_err(v->dev, "voice wake ret=%d\n", ret);
++		return ret;
++	}
++	if (wait) {
++		WRITE_ONCE(v->waiting_cmd, 0);
++		voice_rx_scan(v);
++		WRITE_ONCE(v->waiting_cmd, command);
++		WRITE_ONCE(v->have_reply, false);
++		reinit_completion(&v->cmd_done);
++	}
++
++	spin_lock_irqsave(&v->smsg_lock, flags);
++	read = readl(v->tx_read);
++	write = readl(v->tx_write);
++	if (write - read >= v->tx_slots) {
++		spin_unlock_irqrestore(&v->smsg_lock, flags);
++		return -EAGAIN;
++	}
++	memcpy_toio(v->tx_ring + (write & (v->tx_slots - 1)) * sizeof(message),
++		    &message, sizeof(message));
++	wmb();
++	writel(write + 1, v->tx_write);
++	spin_unlock_irqrestore(&v->smsg_lock, flags);
++
++	doorbell = (u64)command << 48 | (u64)channel << 32 | p0;
++	ret = voice_mbox_send_word(v, lower_32_bits(doorbell),
++				   upper_32_bits(doorbell));
++	if (ret) {
++		dev_err(v->dev, "voice doorbell ret=%d low=%08x high=%08x\n",
++			ret, lower_32_bits(doorbell), upper_32_bits(doorbell));
++		return ret;
++	}
++	if (!wait)
++		return 0;
++	ret = wait_for_completion_timeout(&v->cmd_done,
++					  msecs_to_jiffies(timeout_ms));
++	if (!ret) {
++		dev_err(v->dev, "voice cmd %u timeout\n", command);
++		WRITE_ONCE(v->waiting_cmd, 0);
++		v->cmd_fault = true;
++		return -ETIMEDOUT;
++	}
++	WRITE_ONCE(v->waiting_cmd, 0);
++	return READ_ONCE(v->have_reply) ? 0 : -EIO;
++}
++
++static int voice_send_raw(struct udx710_voice *v, u16 channel, u16 command,
++			  u32 p0, u32 p1, u32 p2, s32 p3, bool wait,
++			  unsigned int timeout_ms)
++{
++	int ret;
++
++	mutex_lock(&v->cmd_lock);
++	ret = voice_send_raw_locked(v, channel, command, p0, p1, p2, p3, wait,
++				    timeout_ms);
++	mutex_unlock(&v->cmd_lock);
++	return ret;
++}
++
++static int voice_send_raw_atomic(struct udx710_voice *v, u16 channel,
++				 u16 command, u32 p0, u32 p1, u32 p2, s32 p3)
++{
++	struct aud_smsg message = {
++		.command = command,
++		.channel = channel,
++		.parameter0 = p0,
++		.parameter1 = p1,
++		.parameter2 = p2,
++		.parameter3 = p3,
++	};
++	unsigned long flags;
++	u32 read, write;
++	u64 doorbell;
++
++	if (!v->ready)
++		return -ENODEV;
++	if (v->cmd_fault)
++		return -EIO;
++	spin_lock_irqsave(&v->smsg_lock, flags);
++	read = readl(v->tx_read);
++	write = readl(v->tx_write);
++	if (write - read >= v->tx_slots) {
++		spin_unlock_irqrestore(&v->smsg_lock, flags);
++		return -EAGAIN;
++	}
++	memcpy_toio(v->tx_ring + (write & (v->tx_slots - 1)) * sizeof(message),
++		    &message, sizeof(message));
++	wmb();
++	writel(write + 1, v->tx_write);
++	spin_unlock_irqrestore(&v->smsg_lock, flags);
++
++	doorbell = (u64)command << 48 | (u64)channel << 32 | p0;
++	return voice_mbox_send_word(v, lower_32_bits(doorbell),
++				    upper_32_bits(doorbell));
++}
++
++static int voice_send_param(struct udx710_voice *v, u16 channel, u16 command,
++			    int id, int stream, const void *param, size_t size,
++			    unsigned int timeout_ms)
++{
++	int ret;
++
++	if (size > v->cmd_size)
++		return -EINVAL;
++	mutex_lock(&v->cmd_lock);
++	memcpy_toio(v->cmd, param, size);
++	wmb();
++	ret = voice_send_raw_locked(v, channel, command, id, stream,
++				    v->cmd_phys, 0, true, timeout_ms);
++	mutex_unlock(&v->cmd_lock);
++	return ret;
++}
++
++static int voice_send_param_nowait(struct udx710_voice *v, u16 channel,
++				   u16 command, int id, int stream,
++				   const void *param, size_t size)
++{
++	int ret;
++
++	if (size > v->cmd_size)
++		return -EINVAL;
++	mutex_lock(&v->cmd_lock);
++	memcpy_toio(v->cmd, param, size);
++	wmb();
++	ret = voice_send_raw_locked(v, channel, command, id, stream,
++				    v->cmd_phys, 0, false, 0);
++	mutex_unlock(&v->cmd_lock);
++	return ret;
++}
++
++struct voice_sharemem {
++	int id;
++	int type;
++	u32 address;
++	u32 size;
++};
++
++static int voice_send_block(struct udx710_voice *v, u16 channel, int id,
++			    int stream, u16 command, int type, const void *buffer,
++			    size_t size, unsigned int timeout_ms)
++{
++	struct voice_sharemem info;
++	int ret;
++
++	if (type < 0 || type >= SND_VBC_PROFILE_MAX || size > v->shm_size[type])
++		return -EINVAL;
++	mutex_lock(&v->cmd_lock);
++	memcpy_toio(v->shm[type], buffer, size);
++	wmb();
++	info = (struct voice_sharemem) {
++		.id = id,
++		.type = type,
++		.address = v->shm_phys[type],
++		.size = size,
++	};
++	memcpy_toio(v->cmd, &info, sizeof(info));
++	wmb();
++	ret = voice_send_raw_locked(v, channel, command, id, stream,
++				    v->cmd_phys, 0, true, timeout_ms);
++	mutex_unlock(&v->cmd_lock);
++	return ret;
++}
++
++static void voice_fill_defaults(struct snd_pcm_startup_paras *para)
++{
++	unsigned int index;
++
++	memset(para, 0, sizeof(*para));
++	for (index = 0; index < VBC_MUX_IIS_TX_ID_MAX; index++) {
++		para->mux_tx[index].id = index;
++		para->mux_tx[index].val = VBC_IIS_PORT_IIS0 + index;
++	}
++	for (index = 0; index < VBC_IIS_PORT_ID_MAX; index++) {
++		para->iis_do[index].id = index;
++		para->iis_do[index].val = index < 3 ?
++			IIS_DO_VAL_DAC0 + index : IIS_DO_VAL_DAC0;
++	}
++	for (index = 0; index < VBC_MUX_IIS_RX_ID_MAX; index++) {
++		para->mux_rx[index].id = index;
++		para->mux_rx[index].val = index == VBC_MUX_IIS_RX_ADC3 ?
++			VBC_IIS_PORT_IIS3 : VBC_IIS_PORT_IIS1;
++	}
++	para->tx_wd[VBC_MUX_IIS_TX_DAC0].id = VBC_MUX_IIS_TX_DAC0;
++	para->tx_wd[VBC_MUX_IIS_TX_DAC0].value = WD_24BIT;
++	para->tx_wd[VBC_MUX_IIS_TX_DAC1].id = VBC_MUX_IIS_TX_DAC1;
++	para->tx_wd[VBC_MUX_IIS_TX_DAC1].value = WD_16BIT;
++	para->tx_wd[VBC_MUX_IIS_TX_DAC2].id = VBC_MUX_IIS_TX_DAC2;
++	para->tx_wd[VBC_MUX_IIS_TX_DAC2].value = WD_16BIT;
++	for (index = 0; index < VBC_MUX_IIS_RX_ID_MAX; index++) {
++		para->rx_wd[index].id = index;
++		para->rx_wd[index].value =
++			index < VBC_MUX_IIS_RX_ADC2 ? WD_24BIT : WD_16BIT;
++		para->rx_lr_mod[index].id = index;
++		para->rx_lr_mod[index].value = LEFT_HIGH;
++	}
++	for (index = 0; index < VBC_MUX_IIS_TX_ID_MAX; index++) {
++		para->tx_lr_mod[index].id = index;
++		para->tx_lr_mod[index].value = LEFT_HIGH;
++	}
++	for (index = 0; index < IIS_MST_SEL_ID_MAX; index++) {
++		para->mst_sel_para[index].id = index;
++		para->mst_sel_para[index].mst_type = VBC_MASTER_EXTERNAL;
++	}
++	para->iis_master_para.vbc_startup_reload = 1;
++}
++
++static void voice_fill_startup(struct udx710_voice *v, int scene, int stream,
++			       struct sprd_vbc_stream_startup_shutdown *info)
++{
++	memset(info, 0, sizeof(*info));
++	voice_fill_defaults(&info->startup_para);
++	info->stream_info.id = scene;
++	info->stream_info.stream = stream;
++	if (scene == VBC_DAI_ID_VOICE) {
++		info->startup_para.dac_id = VBC_DA1;
++		info->startup_para.adc_id = VBC_AD2;
++	}
++	info->startup_para.voice_record_type = v->capture_type + 1;
++}
++
++static int voice_dsp_startup(struct udx710_voice *v, int scene, int stream)
++{
++	struct sprd_vbc_stream_startup_shutdown info;
++
++	voice_fill_startup(v, scene, stream, &info);
++	return voice_send_param(v, AMSG_CH_VBC_CTL, SND_VBC_DSP_FUNC_STARTUP,
++				scene, stream, &info, sizeof(info),
++				VOICE_CMD_TIMEOUT_MS);
++}
++
++static int voice_dsp_shutdown(struct udx710_voice *v, int scene, int stream)
++{
++	struct sprd_vbc_stream_startup_shutdown info;
++
++	memset(&info, 0, sizeof(info));
++	info.stream_info.id = scene;
++	info.stream_info.stream = stream;
++	if (scene == VBC_DAI_ID_VOICE) {
++		info.startup_para.dac_id = VBC_DA1;
++		info.startup_para.adc_id = VBC_AD2;
++	}
++	return voice_send_param(v, AMSG_CH_VBC_CTL, SND_VBC_DSP_FUNC_SHUTDOWN,
++				scene, stream, &info, sizeof(info),
++				VOICE_CMD_TIMEOUT_MS);
++}
++
++static int voice_dsp_hw_params(struct udx710_voice *v, int scene, int stream,
++			       unsigned int channels, unsigned int rate,
++			       int format)
++{
++	struct sprd_vbc_stream_hw_paras params;
++	int vbc_rate = voice_pcm_to_vbc_rate(rate);
++
++	if (vbc_rate < 0)
++		return vbc_rate;
++	memset(&params, 0, sizeof(params));
++	params.stream_info.id = scene;
++	params.stream_info.stream = stream;
++	params.hw_params_info.channels = channels;
++	params.hw_params_info.rate = vbc_rate;
++	params.hw_params_info.format = format;
++	return voice_send_param(v, AMSG_CH_VBC_CTL, SND_VBC_DSP_FUNC_HW_PARAMS,
++				scene, stream, &params, sizeof(params),
++				VOICE_CMD_TIMEOUT_MS);
++}
++
++static int voice_hw_ensure_active(struct udx710_voice *v)
++{
++	int ret;
++
++	if (!v->running || !v->ready)
++		return -ENODEV;
++	if (v->cmd_fault)
++		return -EIO;
++	ret = voice_wake(v);
++	if (ret) {
++		dev_err(v->dev, "voice wake ret=%d\n", ret);
++		return ret;
++	}
++	if (v->audcp_ahb_map) {
++		ret = regmap_update_bits(v->audcp_ahb_map, 0,
++					 VOICE_AUDCP_AHB_GATES,
++					 VOICE_AUDCP_AHB_GATES);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static int voice_dsp_trigger(struct udx710_voice *v, int scene, int stream,
++			     int up)
++{
++	return voice_send_raw(v, AMSG_CH_VBC_CTL, SND_VBC_DSP_FUNC_HW_TRIGGER,
++			      scene, stream, up, 0, false, 0);
++}
++
++static int voice_dsp_trigger_atomic(struct udx710_voice *v, int scene,
++				    int stream, int up)
++{
++	return voice_send_raw_atomic(v, AMSG_CH_VBC_CTL,
++				     SND_VBC_DSP_FUNC_HW_TRIGGER,
++				     scene, stream, up, 0);
++}
++
++static int voice_set_play_mode(struct udx710_voice *v, bool enable)
++{
++	struct vbc_voice_pcm_play_t mode = {
++		.mix_pcm_enable = enable,
++		.mix_pcm_mode = v->play_mode,
++	};
++	int ret;
++
++	ret = voice_send_param_nowait(v, AMSG_CH_VBC_CTL,
++				      SND_VBC_DSP_IO_KCTL_SET,
++				      SND_KCTL_TYPE_VOICE_MIX_UL, -1,
++				      &mode, sizeof(mode));
++	if (!ret)
++		usleep_range(2000, 3000);
++	return ret;
++}
++
++static int voice_set_iis_master(struct udx710_voice *v, bool enable)
++{
++	struct vbc_iis_master_para para = {
++		.enable = enable,
++	};
++
++	return voice_send_param(v, AMSG_CH_VBC_CTL,
++				SND_VBC_DSP_IO_KCTL_SET,
++				SND_KCTL_TYPE_VBC_IIS_MASTER_START, -1,
++				&para, sizeof(para), VOICE_CMD_TIMEOUT_MS);
++}
++
++static void voice_playback_start_work(struct work_struct *work)
++{
++	struct voice_stream *stream = container_of(work, struct voice_stream,
++						   playback_start_work);
++	unsigned long flags;
++	bool running;
++	int ret;
++
++	spin_lock_irqsave(&stream->lock, flags);
++	running = stream->running;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (!running)
++		return;
++	ret = voice_hw_ensure_active(stream->voice);
++	if (ret)
++		return;
++	spin_lock_irqsave(&stream->lock, flags);
++	running = stream->running;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (!running)
++		return;
++	ret = voice_set_play_mode(stream->voice, true);
++	dev_dbg(stream->voice->dev, "play mode=%u enable ret=%d\n",
++		stream->voice->play_mode, ret);
++}
++
++static int voice_read_file(const char *path, void **data, size_t *size)
++{
++	struct file *file;
++	loff_t position = 0, length;
++	size_t remaining;
++	ssize_t count;
++	void *buffer;
++
++	file = filp_open(path, O_RDONLY, 0);
++	if (IS_ERR(file))
++		return PTR_ERR(file);
++	length = i_size_read(file_inode(file));
++	if (length <= 0 || length > SZ_1M) {
++		filp_close(file, NULL);
++		return length <= 0 ? -EINVAL : -EFBIG;
++	}
++	buffer = vmalloc(length);
++	if (!buffer) {
++		filp_close(file, NULL);
++		return -ENOMEM;
++	}
++	remaining = length;
++	while (remaining) {
++		count = kernel_read(file, buffer + (length - remaining),
++				    remaining, &position);
++		if (count <= 0) {
++			vfree(buffer);
++			filp_close(file, NULL);
++			return count < 0 ? count : -EIO;
++		}
++		remaining -= count;
++	}
++	filp_close(file, NULL);
++	*data = buffer;
++	*size = length;
++	return 0;
++}
++
++static int voice_profile_load(struct udx710_voice *v, int id)
++{
++	struct voice_profile *profile = &v->profiles[id];
++	char path[128];
++	struct vbc_fw_header header;
++	void *file = NULL;
++	size_t file_size = 0, bytes;
++	int ret;
++
++	if ((unsigned int)id >= SND_VBC_PROFILE_MAX || !profile->name)
++		return -EINVAL;
++	ret = voice_read_file(profile->name, &file, &file_size);
++	if (ret) {
++		scnprintf(path, sizeof(path), "/lib/firmware/%s",
++			  kbasename(profile->name));
++		ret = voice_read_file(path, &file, &file_size);
++	}
++	if (ret)
++		return ret;
++	if (file_size < sizeof(header)) {
++		ret = -EINVAL;
++		goto free;
++	}
++	memcpy(&header, file, sizeof(header));
++	if (strncmp(header.magic, VBC_PROFILE_FIRMWARE_MAGIC_ID,
++		    VBC_PROFILE_FIRMWARE_MAGIC_LEN) ||
++	    !header.num_mode || !header.len_mode ||
++	    header.num_mode > (file_size - sizeof(header)) / header.len_mode) {
++		ret = -EINVAL;
++		goto free;
++	}
++	bytes = (size_t)header.num_mode * header.len_mode;
++	kfree(profile->data);
++	profile->data = kmemdup(file + sizeof(header), bytes, GFP_KERNEL);
++	if (!profile->data) {
++		ret = -ENOMEM;
++		goto free;
++	}
++	profile->hdr = header;
++	profile->bytes = bytes;
++	profile->mode = 0;
++	profile->loaded = true;
++	profile->selected = false;
++	ret = 0;
++free:
++	vfree(file);
++	return ret;
++}
++
++static int voice_profile_select(struct udx710_voice *v, int id, u32 mode)
++{
++	struct voice_profile *profile = &v->profiles[id];
++	size_t offset, size;
++	u32 index = (mode >> 24) & 0xff;
++	int ret;
++
++	if ((unsigned int)id >= SND_VBC_PROFILE_MAX || !profile->loaded ||
++	    !profile->hdr.len_mode || index >= profile->hdr.num_mode)
++		return -EINVAL;
++	size = profile->hdr.len_mode;
++	offset = (size_t)index * size;
++	if (offset > profile->bytes || size > profile->bytes - offset)
++		return -ERANGE;
++	ret = voice_send_block(v, AMSG_CH_VBC_CTL, mode, -1,
++			       SND_VBC_DSP_IO_SHAREMEM_SET, id,
++			       (u8 *)profile->data + offset, size,
++			       VOICE_CMD_TIMEOUT_MS);
++	if (!ret)
++		profile->mode = mode;
++	if (!ret)
++		profile->selected = true;
++	return ret;
++}
++
++static int voice_profiles_ensure(struct udx710_voice *v)
++{
++	int id, ret;
++
++	for (id = 0; id < SND_VBC_PROFILE_MAX; id++) {
++		if (!v->profiles[id].name)
++			continue;
++		if (!v->profiles[id].loaded) {
++			ret = voice_profile_load(v, id);
++			if (ret)
++				return ret;
++		}
++		if (!v->profiles[id].selected) {
++			ret = voice_profile_select(v, id,
++						   v->profile_mode[id]);
++			if (ret)
++				return ret;
++		}
++	}
++	return 0;
++}
++
++static void voice_scene_stop(struct udx710_voice *v);
++
++static int voice_scene_start(struct udx710_voice *v)
++{
++	int ret;
++
++	ret = voice_hw_ensure_active(v);
++	if (ret)
++		return ret;
++	if (v->voice_scene && v->scene_capture_type != v->capture_type)
++		voice_scene_stop(v);
++	if (v->voice_scene)
++		return voice_profiles_ensure(v);
++	ret = voice_profiles_ensure(v);
++	if (ret)
++		return ret;
++	ret = voice_set_iis_master(v, true);
++	if (ret) {
++		dev_warn(v->dev, "IIS master enable failed: %d\n", ret);
++		ret = 0;
++	}
++	ret = voice_dsp_startup(v, VBC_DAI_ID_VOICE, SNDRV_PCM_STREAM_PLAYBACK);
++	if (!ret)
++		ret = voice_dsp_hw_params(v, VBC_DAI_ID_VOICE,
++					  SNDRV_PCM_STREAM_PLAYBACK, 1, 16000,
++					  VBC_DAT_L16);
++	if (!ret)
++		ret = voice_dsp_startup(v, VBC_DAI_ID_VOICE,
++					SNDRV_PCM_STREAM_CAPTURE);
++	if (!ret)
++		ret = voice_dsp_hw_params(v, VBC_DAI_ID_VOICE,
++					  SNDRV_PCM_STREAM_CAPTURE, 1, 16000,
++					  VBC_DAT_L16);
++	if (!ret)
++		ret = voice_dsp_trigger(v, VBC_DAI_ID_VOICE,
++					SNDRV_PCM_STREAM_PLAYBACK, 1);
++	if (!ret)
++		ret = voice_dsp_trigger(v, VBC_DAI_ID_VOICE,
++					SNDRV_PCM_STREAM_CAPTURE, 1);
++	if (ret) {
++		dev_err(v->dev, "voice scene start failed: %d\n", ret);
++		v->voice_scene = false;
++		for (int id = 0; id < SND_VBC_PROFILE_MAX; id++)
++			v->profiles[id].selected = false;
++		return ret;
++	}
++	v->scene_capture_type = v->capture_type;
++	v->voice_scene = true;
++	return 0;
++}
++
++static void voice_scene_stop(struct udx710_voice *v)
++{
++	if (!v->voice_scene)
++		return;
++	voice_dsp_trigger(v, VBC_DAI_ID_VOICE, SNDRV_PCM_STREAM_PLAYBACK, 0);
++	voice_dsp_trigger(v, VBC_DAI_ID_VOICE, SNDRV_PCM_STREAM_CAPTURE, 0);
++	voice_dsp_shutdown(v, VBC_DAI_ID_VOICE, SNDRV_PCM_STREAM_PLAYBACK);
++	voice_dsp_shutdown(v, VBC_DAI_ID_VOICE, SNDRV_PCM_STREAM_CAPTURE);
++	v->voice_scene = false;
++}
++
++static int voice_submit_period(struct voice_stream *stream, unsigned int index);
++static int voice_stream_start_dma(struct voice_stream *stream);
++
++static void __maybe_unused voice_playback_tick(struct work_struct *work)
++{
++}
++
++static void voice_playback_kick(struct voice_stream *stream)
++{
++	unsigned int limit = min_t(unsigned int, stream->periods, 4);
++	unsigned long sflags;
++
++	spin_lock_irqsave(&stream->submit_lock, sflags);
++	for (;;) {
++		unsigned long flags;
++		unsigned int index;
++		bool draining;
++		int ret;
++
++		spin_lock_irqsave(&stream->lock, flags);
++		if (!stream->running || !stream->dma_started ||
++		    !stream->substream || stream->in_flight >= limit) {
++			spin_unlock_irqrestore(&stream->lock, flags);
++			break;
++		}
++		draining = stream->substream->runtime &&
++			   stream->substream->runtime->status->state ==
++			   SNDRV_PCM_STATE_DRAINING;
++		if (stream->ready_bytes < stream->period_bytes &&
++		    !(draining && !stream->in_flight && stream->ready_bytes)) {
++			spin_unlock_irqrestore(&stream->lock, flags);
++			break;
++		}
++		index = stream->submit_period;
++		stream->submit_period = (stream->submit_period + 1) %
++					stream->periods;
++		if (stream->ready_bytes >= stream->period_bytes)
++			stream->ready_bytes -= stream->period_bytes;
++		else
++			stream->ready_bytes = 0;
++		stream->in_flight++;
++		spin_unlock_irqrestore(&stream->lock, flags);
++
++		ret = voice_submit_period(stream, index);
++		if (ret) {
++			spin_lock_irqsave(&stream->lock, flags);
++			if (stream->in_flight)
++				stream->in_flight--;
++			spin_unlock_irqrestore(&stream->lock, flags);
++			dev_err(stream->voice->dev,
++				"voice playback submit[%u] failed: %d\n",
++				index, ret);
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&stream->submit_lock, sflags);
++}
++
++static void voice_resubmit_work(struct work_struct *work)
++{
++	struct voice_stream *stream = container_of(work, struct voice_stream,
++						   resubmit_work);
++	unsigned long flags;
++	unsigned int count;
++	bool running;
++
++	spin_lock_irqsave(&stream->lock, flags);
++	count = stream->completed_periods;
++	stream->completed_periods = 0;
++	running = stream->running;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (!running || !stream->substream)
++		return;
++	while (count--) {
++		snd_pcm_period_elapsed(stream->substream);
++		spin_lock_irqsave(&stream->lock, flags);
++		running = stream->running;
++		spin_unlock_irqrestore(&stream->lock, flags);
++		if (!running)
++			break;
++	}
++}
++
++static void voice_dma_complete(void *data)
++{
++	struct voice_dma_period *period = data;
++	struct voice_stream *stream = period->stream;
++	struct snd_pcm_runtime *runtime;
++	unsigned long flags;
++	bool running;
++
++	if (!stream->substream)
++		return;
++	runtime = stream->substream->runtime;
++	spin_lock_irqsave(&stream->lock, flags);
++	running = stream->running;
++	if (running) {
++		stream->hw_ptr += stream->period_bytes /
++				  (runtime->channels * 2);
++		if (stream->hw_ptr >= runtime->buffer_size)
++			stream->hw_ptr -= runtime->buffer_size;
++		stream->hw_period = (stream->hw_period + 1) % stream->periods;
++		if (stream->direction == DMA_MEM_TO_DEV && stream->in_flight)
++			stream->in_flight--;
++		stream->completed_periods++;
++	}
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (!running)
++		return;
++	if (stream->direction == DMA_DEV_TO_MEM) {
++		if (voice_submit_period(stream, period->index))
++			dev_err(stream->voice->dev,
++				"voice resubmit[%u] failed\n", period->index);
++	} else {
++		voice_playback_kick(stream);
++	}
++	schedule_work(&stream->resubmit_work);
++}
++
++static int voice_submit_period(struct voice_stream *stream, unsigned int index)
++{
++	struct udx710_voice *v = stream->voice;
++	struct dma_async_tx_descriptor *desc;
++	phys_addr_t address;
++
++	if (!stream->running || !stream->dma || index >= stream->periods)
++		return -EINVAL;
++	address = v->ddr32_phys + stream->region_offset +
++		  (phys_addr_t)index * stream->period_bytes;
++	sg_init_table(&stream->sg[index], 1);
++	sg_dma_address(&stream->sg[index]) = address;
++	sg_dma_len(&stream->sg[index]) = stream->period_bytes;
++	desc = dmaengine_prep_slave_sg(stream->dma, &stream->sg[index], 1,
++				       stream->direction,
++				       SPRD_DMA_FLAGS(0, 0, SPRD_DMA_FRAG_REQ,
++						      SPRD_DMA_TRANS_INT));
++	if (!desc)
++		return -ENOMEM;
++	desc->callback = voice_dma_complete;
++	desc->callback_param = &stream->period[index];
++	dmaengine_submit(desc);
++	dma_async_issue_pending(stream->dma);
++	return 0;
++}
++
++static int voice_stream_config_dma(struct voice_stream *stream)
++{
++	struct dma_slave_config config = { };
++	int ret;
++
++	config.direction = stream->direction;
++	config.src_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
++	config.dst_addr_width = DMA_SLAVE_BUSWIDTH_4_BYTES;
++	config.src_maxburst = VOICE_DMA_FRAGMENT_BYTES;
++	config.dst_maxburst = VOICE_DMA_FRAGMENT_BYTES;
++	config.peripheral_config = &stream->dma_uid;
++	config.peripheral_size = sizeof(stream->dma_uid);
++	if (stream->direction == DMA_MEM_TO_DEV)
++		config.dst_addr = stream->mcdt->fifo_phys;
++	else
++		config.src_addr = stream->mcdt->fifo_phys;
++	ret = dmaengine_slave_config(stream->dma, &config);
++	if (ret)
++		return ret;
++	if (stream->mcdt->dma_enable)
++		sprd_mcdt_chan_dma_disable(stream->mcdt);
++	ret = sprd_mcdt_chan_dma_enable(stream->mcdt,
++					(enum sprd_mcdt_dma_chan)stream->mcdt_channel,
++					stream->mcdt_watermark);
++	return ret;
++}
++
++static int __maybe_unused voice_stream_get_resources(struct voice_stream *stream)
++{
++	struct udx710_voice *v = stream->voice;
++	int ret;
++
++	if (!stream->mcdt) {
++		stream->mcdt = sprd_mcdt_request_chan(
++			stream->mcdt_channel,
++			stream->direction == DMA_DEV_TO_MEM ?
++				SPRD_MCDT_ADC_CHAN : SPRD_MCDT_DAC_CHAN);
++		if (!stream->mcdt)
++			return -ENODEV;
++	}
++	if (!stream->dma) {
++		stream->dma = dma_request_chan(v->dev, stream->dma_name);
++		if (IS_ERR(stream->dma)) {
++			ret = PTR_ERR(stream->dma);
++			stream->dma = NULL;
++			sprd_mcdt_chan_dma_disable(stream->mcdt);
++			sprd_mcdt_free_chan(stream->mcdt);
++			stream->mcdt = NULL;
++			return ret;
++		}
++	}
++	ret = voice_stream_config_dma(stream);
++	if (ret)
++		return ret;
++	stream->configured = true;
++	return 0;
++}
++
++static void voice_stream_put_resources(struct voice_stream *stream)
++{
++	cancel_work_sync(&stream->playback_start_work);
++	cancel_delayed_work_sync(&stream->playback_work);
++	cancel_delayed_work_sync(&stream->capture_work);
++	cancel_work_sync(&stream->resubmit_work);
++	if (stream->dma) {
++		dmaengine_terminate_sync(stream->dma);
++		dma_release_channel(stream->dma);
++		stream->dma = NULL;
++	}
++	if (stream->mcdt) {
++		sprd_mcdt_chan_dma_disable(stream->mcdt);
++		sprd_mcdt_free_chan(stream->mcdt);
++		stream->mcdt = NULL;
++	}
++	stream->configured = false;
++}
++
++static void __maybe_unused voice_capture_tick(struct work_struct *work)
++{
++	struct voice_stream *stream = container_of(to_delayed_work(work),
++						   struct voice_stream,
++						   capture_work);
++	struct snd_pcm_runtime *runtime;
++	unsigned long flags;
++	unsigned int frame_bytes, period_frames, period_ms;
++
++	if (!stream->substream || !stream->running)
++		return;
++	runtime = stream->substream->runtime;
++	frame_bytes = runtime->channels * 2;
++	period_frames = stream->period_bytes / frame_bytes;
++	period_ms = DIV_ROUND_UP(period_frames * 1000, runtime->rate);
++	if (!period_ms)
++		period_ms = 1;
++	spin_lock_irqsave(&stream->lock, flags);
++	if (stream->running) {
++		stream->hw_ptr += max_t(u32, period_frames, 1);
++		if (stream->hw_ptr >= runtime->buffer_size)
++			stream->hw_ptr -= runtime->buffer_size;
++	}
++	spin_unlock_irqrestore(&stream->lock, flags);
++	snd_pcm_period_elapsed(stream->substream);
++	if (stream->running)
++		schedule_delayed_work(&stream->capture_work,
++				      msecs_to_jiffies(period_ms));
++}
++
++static int voice_stream_start_dma(struct voice_stream *stream)
++{
++	unsigned long flags;
++	int ret;
++
++	if (stream->dma_started)
++		return 0;
++	spin_lock_irqsave(&stream->lock, flags);
++	stream->hw_ptr = 0;
++	stream->hw_period = 0;
++	stream->submit_period = 0;
++	stream->in_flight = 0;
++	stream->completed_periods = 0;
++	stream->running = true;
++	stream->dma_started = true;
++	spin_unlock_irqrestore(&stream->lock, flags);
++
++	ret = sprd_mcdt_chan_dma_start(stream->mcdt);
++	if (ret)
++		goto stop;
++	if (stream->direction == DMA_DEV_TO_MEM) {
++		unsigned int index;
++
++		for (index = 0; index < stream->periods; index++) {
++			ret = voice_submit_period(stream, index);
++			if (ret)
++				goto stop;
++		}
++	} else {
++		voice_playback_kick(stream);
++	}
++	return 0;
++stop:
++	spin_lock_irqsave(&stream->lock, flags);
++	stream->running = false;
++	stream->dma_started = false;
++	stream->in_flight = 0;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (stream->dma)
++		dmaengine_terminate_async(stream->dma);
++	return ret;
++}
++
++static void voice_stream_stop_dma(struct voice_stream *stream)
++{
++	unsigned long flags;
++
++	if (!stream->running && !stream->dma_started)
++		return;
++	cancel_delayed_work(&stream->playback_work);
++	cancel_delayed_work(&stream->capture_work);
++	spin_lock_irqsave(&stream->lock, flags);
++	stream->running = false;
++	stream->dma_started = false;
++	stream->in_flight = 0;
++	stream->completed_periods = 0;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	if (stream->dma)
++		dmaengine_terminate_async(stream->dma);
++}
++
++static void voice_stream_sync_dma(struct voice_stream *stream)
++{
++	cancel_work_sync(&stream->playback_start_work);
++	cancel_delayed_work_sync(&stream->playback_work);
++	cancel_delayed_work_sync(&stream->capture_work);
++	cancel_work_sync(&stream->resubmit_work);
++	if (stream->dma)
++		dmaengine_synchronize(stream->dma);
++	if (stream->mcdt && stream->mcdt->dma_enable &&
++	    !voice_hw_ensure_active(stream->voice))
++		sprd_mcdt_chan_dma_disable(stream->mcdt);
++}
++
++static const struct snd_pcm_hardware voice_pcm_hardware = {
++	.info = SNDRV_PCM_INFO_INTERLEAVED | SNDRV_PCM_INFO_BLOCK_TRANSFER,
++	.formats = SNDRV_PCM_FMTBIT_S16_LE,
++	.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000,
++	.rate_min = 8000,
++	.rate_max = 16000,
++	.channels_min = 1,
++	.channels_max = 2,
++	.buffer_bytes_max = 3840 * 16,
++	.period_bytes_min = 1280,
++	.period_bytes_max = 3840,
++	.periods_min = 2,
++	.periods_max = VOICE_MAX_PERIODS,
++};
++
++static int voice_pcm_open(struct snd_pcm_substream *substream)
++{
++	struct udx710_voice *v = snd_pcm_substream_chip(substream);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream;
++	int ret;
++
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK && v->listen_only)
++		return -ENODEV;
++	if (!v->running)
++		return -ENODEV;
++	stream = substream->stream == SNDRV_PCM_STREAM_PLAYBACK ?
++		&v->playback : &v->capture;
++	stream->voice = v;
++	stream->substream = substream;
++	stream->rate = 8000;
++	stream->ready_bytes = 0;
++	stream->submit_period = 0;
++	stream->in_flight = 0;
++	stream->completed_periods = 0;
++	stream->dsp_started = false;
++	substream->wait_time = 30000;
++	runtime->hw = voice_pcm_hardware;
++	runtime->private_data = stream;
++	ret = snd_pcm_hw_constraint_step(runtime, 0,
++					 SNDRV_PCM_HW_PARAM_PERIOD_BYTES,
++					 VOICE_DMA_FRAGMENT_BYTES);
++	if (ret < 0)
++		return ret;
++	ret = snd_pcm_hw_constraint_step(runtime, 0,
++					 SNDRV_PCM_HW_PARAM_BUFFER_BYTES,
++					 VOICE_DMA_FRAGMENT_BYTES);
++	if (ret < 0)
++		return ret;
++	ret = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS);
++	if (ret < 0)
++		return ret;
++
++	mutex_lock(&v->lock);
++	if (!v->open_count) {
++		ret = voice_scene_start(v);
++		if (ret) {
++			mutex_unlock(&v->lock);
++			return ret;
++		}
++	}
++	v->open_count++;
++	mutex_unlock(&v->lock);
++	return 0;
++}
++
++static int voice_pcm_close(struct snd_pcm_substream *substream)
++{
++	struct udx710_voice *v = snd_pcm_substream_chip(substream);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++
++	if (!stream)
++		return 0;
++	voice_stream_stop_dma(stream);
++	voice_stream_sync_dma(stream);
++	mutex_lock(&v->lock);
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
++	    stream->dsp_started) {
++		if (!voice_hw_ensure_active(v))
++			voice_dsp_shutdown(v, VBC_DAI_ID_VOICE_CAPTURE,
++					   SNDRV_PCM_STREAM_CAPTURE);
++		stream->dsp_started = false;
++	} else if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
++		   !voice_hw_ensure_active(v)) {
++		voice_set_play_mode(v, false);
++	}
++	if (v->open_count)
++		--v->open_count;
++	mutex_unlock(&v->lock);
++	runtime->private_data = NULL;
++	stream->substream = NULL;
++	return 0;
++}
++
++static int voice_pcm_hw_params(struct snd_pcm_substream *substream,
++			       struct snd_pcm_hw_params *params)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++	unsigned int buffer_bytes = params_buffer_bytes(params);
++	unsigned int period_bytes = params_period_bytes(params);
++	unsigned int periods;
++
++	dev_dbg(stream->voice->dev,
++		"hw_params: rate=%u ch=%u fmt=%u period=%u buffer=%u\n",
++		params_rate(params), params_channels(params),
++		params_format(params), period_bytes, buffer_bytes);
++	if (params_format(params) != SNDRV_PCM_FORMAT_S16_LE ||
++	    (params_channels(params) != 1 && params_channels(params) != 2))
++		return -EINVAL;
++	if (params_rate(params) != 8000 && params_rate(params) != 16000)
++		return -EINVAL;
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
++	    stream->voice->capture_type == 2 &&
++	    params_rate(params) != 8000)
++		return -EINVAL;
++	if (!period_bytes || period_bytes % VOICE_DMA_FRAGMENT_BYTES ||
++	    buffer_bytes > stream->region_size)
++		return -EINVAL;
++	periods = buffer_bytes / period_bytes;
++	if (!periods || periods > VOICE_MAX_PERIODS)
++		return -EINVAL;
++
++	{
++		int ret = voice_hw_ensure_active(stream->voice);
++
++		if (ret)
++			return ret;
++	}
++	voice_stream_stop_dma(stream);
++	voice_stream_sync_dma(stream);
++	stream->period_bytes = period_bytes;
++	stream->periods = periods;
++	stream->rate = params_rate(params);
++	if (!stream->mcdt)
++		stream->mcdt = sprd_mcdt_request_chan(
++			stream->mcdt_channel,
++			substream->stream == SNDRV_PCM_STREAM_CAPTURE ?
++				SPRD_MCDT_ADC_CHAN : SPRD_MCDT_DAC_CHAN);
++	if (!stream->mcdt)
++		return -ENODEV;
++	{
++		int ret = voice_stream_get_resources(stream);
++
++		if (ret)
++			return ret;
++		memset_io(stream->voice->ddr32 + stream->region_offset, 0,
++			  stream->region_size);
++	}
++	return 0;
++}
++
++static int voice_pcm_hw_free(struct snd_pcm_substream *substream)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++
++	if (!stream)
++		return 0;
++	voice_stream_stop_dma(stream);
++	voice_stream_sync_dma(stream);
++	if (!voice_hw_ensure_active(stream->voice)) {
++		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++			voice_set_play_mode(stream->voice, false);
++		} else if (stream->dsp_started) {
++			voice_dsp_shutdown(stream->voice,
++					   VBC_DAI_ID_VOICE_CAPTURE,
++					   SNDRV_PCM_STREAM_CAPTURE);
++			stream->dsp_started = false;
++		}
++	} else {
++		stream->dsp_started = false;
++	}
++	snd_pcm_set_runtime_buffer(substream, NULL);
++	return 0;
++}
++
++static int voice_pcm_prepare(struct snd_pcm_substream *substream)
++{
++	struct udx710_voice *v = snd_pcm_substream_chip(substream);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++	unsigned long flags;
++	int ret;
++
++	if (!stream)
++		return -ENODEV;
++	ret = voice_hw_ensure_active(v);
++	if (ret)
++		return ret;
++	if (stream->mcdt && !stream->mcdt->dma_enable) {
++		ret = voice_stream_config_dma(stream);
++		if (ret)
++			return ret;
++	}
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
++		if (stream->dsp_started) {
++			voice_dsp_shutdown(v, VBC_DAI_ID_VOICE_CAPTURE,
++					   SNDRV_PCM_STREAM_CAPTURE);
++			stream->dsp_started = false;
++		}
++		ret = voice_dsp_startup(v, VBC_DAI_ID_VOICE_CAPTURE,
++					SNDRV_PCM_STREAM_CAPTURE);
++		if (!ret)
++			ret = voice_dsp_hw_params(v, VBC_DAI_ID_VOICE_CAPTURE,
++						  SNDRV_PCM_STREAM_CAPTURE,
++						  runtime->channels, stream->rate,
++						  VBC_DAT_L16);
++		if (ret)
++			return ret;
++		stream->dsp_started = true;
++	}
++	spin_lock_irqsave(&stream->lock, flags);
++	stream->hw_ptr = 0;
++	stream->hw_period = 0;
++	stream->submit_period = 0;
++	stream->in_flight = 0;
++	stream->completed_periods = 0;
++	stream->ready_bytes = 0;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	return 0;
++}
++
++static int voice_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++	bool capture = substream->stream == SNDRV_PCM_STREAM_CAPTURE;
++	unsigned long flags;
++	int ret;
++
++	if (!stream)
++		return -ENODEV;
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++		if (capture) {
++			ret = voice_stream_start_dma(stream);
++			if (ret)
++				return ret;
++			ret = voice_dsp_trigger_atomic(
++				stream->voice, VBC_DAI_ID_VOICE_CAPTURE,
++				SNDRV_PCM_STREAM_CAPTURE, 1);
++		} else {
++			ret = voice_stream_start_dma(stream);
++			if (!ret)
++				schedule_work(&stream->playback_start_work);
++		}
++		if (ret) {
++			spin_lock_irqsave(&stream->lock, flags);
++			stream->running = false;
++			stream->dma_started = false;
++			stream->in_flight = 0;
++			spin_unlock_irqrestore(&stream->lock, flags);
++		}
++		return ret;
++	case SNDRV_PCM_TRIGGER_STOP:
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++		if (capture) {
++			voice_dsp_trigger_atomic(stream->voice,
++						 VBC_DAI_ID_VOICE_CAPTURE,
++						 SNDRV_PCM_STREAM_CAPTURE, 0);
++			voice_stream_stop_dma(stream);
++		} else {
++			voice_stream_stop_dma(stream);
++		}
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int voice_pcm_copy(struct snd_pcm_substream *substream, int channel,
++			  unsigned long pos, struct iov_iter *iter,
++			  unsigned long bytes)
++{
++	struct voice_stream *stream = substream->runtime->private_data;
++	struct udx710_voice *v = stream->voice;
++	bool capture = substream->stream == SNDRV_PCM_STREAM_CAPTURE;
++	void *tmp;
++	int ret = 0;
++
++	tmp = kmalloc(bytes, GFP_KERNEL);
++	if (!tmp)
++		return -ENOMEM;
++	if (!capture) {
++		if (copy_from_iter(tmp, bytes, iter) != bytes) {
++			ret = -EFAULT;
++			goto out;
++		}
++		if (pos + bytes > stream->region_size) {
++			ret = -EINVAL;
++			goto out;
++		}
++		memcpy_toio(v->ddr32 + stream->region_offset + pos, tmp, bytes);
++		wmb();
++		{
++			unsigned long flags;
++			bool kick;
++
++			spin_lock_irqsave(&stream->lock, flags);
++			stream->ready_bytes += bytes;
++			kick = stream->running && stream->dma_started;
++			spin_unlock_irqrestore(&stream->lock, flags);
++			if (kick)
++				voice_playback_kick(stream);
++		}
++	} else {
++		if (pos + bytes > stream->region_size) {
++			ret = -EINVAL;
++			goto out;
++		}
++		memcpy_fromio(tmp, v->ddr32 + stream->region_offset + pos,
++			      bytes);
++		if (!ret && copy_to_iter(tmp, bytes, iter) != bytes)
++			ret = -EFAULT;
++	}
++out:
++	kfree(tmp);
++	return ret;
++}
++
++static snd_pcm_uframes_t voice_pcm_pointer(struct snd_pcm_substream *substream)
++{
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	struct voice_stream *stream = runtime->private_data;
++	unsigned long flags;
++	snd_pcm_uframes_t position;
++
++	if (!stream || !stream->running)
++		return 0;
++	spin_lock_irqsave(&stream->lock, flags);
++	position = stream->hw_ptr;
++	spin_unlock_irqrestore(&stream->lock, flags);
++	return position;
++}
++
++static const struct snd_pcm_ops voice_pcm_ops = {
++	.open = voice_pcm_open,
++	.close = voice_pcm_close,
++	.hw_params = voice_pcm_hw_params,
++	.hw_free = voice_pcm_hw_free,
++	.prepare = voice_pcm_prepare,
++	.trigger = voice_pcm_trigger,
++	.pointer = voice_pcm_pointer,
++	.copy = voice_pcm_copy,
++};
++
++enum {
++	VOICE_CTL_UPDATE_AUDIO_STRUCTURE,
++	VOICE_CTL_UPDATE_DSP_VBC,
++	VOICE_CTL_UPDATE_NXP,
++	VOICE_CTL_SELECT_AUDIO_STRUCTURE,
++	VOICE_CTL_SELECT_DSP_VBC,
++	VOICE_CTL_SELECT_NXP,
++	VOICE_CTL_CAPTURE_TYPE,
++	VOICE_CTL_PLAY_MODE,
++	VOICE_CTL_MAX,
++};
++
++static const char * const voice_ctl_names[VOICE_CTL_MAX] = {
++	"Audio Structure Profile Update",
++	"DSP VBC Profile Update",
++	"CVS Profile Update",
++	"Audio Structure Profile Select",
++	"DSP VBC Profile Select",
++	"NXP Profile Select",
++	"VBC_DSP_VOICE_CAPTURE_TYPE",
++	"VBC_DSP_VOICE_PCM_PLAY_MODE",
++};
++
++static int voice_ctl_info(struct snd_kcontrol *kcontrol,
++			  struct snd_ctl_elem_info *uinfo)
++{
++	unsigned int index = kcontrol->private_value;
++
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = 0;
++	switch (index) {
++	case VOICE_CTL_UPDATE_AUDIO_STRUCTURE:
++	case VOICE_CTL_UPDATE_DSP_VBC:
++	case VOICE_CTL_UPDATE_NXP:
++		uinfo->value.integer.max = 1;
++		break;
++	case VOICE_CTL_CAPTURE_TYPE:
++		uinfo->value.integer.max = 2;
++		break;
++	case VOICE_CTL_PLAY_MODE:
++		uinfo->value.integer.max = 1;
++		break;
++	default:
++		uinfo->value.integer.max = 255;
++		break;
++	}
++	return 0;
++}
++
++static int voice_ctl_get(struct snd_kcontrol *kcontrol,
++			 struct snd_ctl_elem_value *ucontrol)
++{
++	struct udx710_voice *v = snd_kcontrol_chip(kcontrol);
++	unsigned int index = kcontrol->private_value;
++	int id;
++
++	switch (index) {
++	case VOICE_CTL_SELECT_AUDIO_STRUCTURE:
++	case VOICE_CTL_SELECT_DSP_VBC:
++	case VOICE_CTL_SELECT_NXP:
++		id = index - VOICE_CTL_SELECT_AUDIO_STRUCTURE;
++		ucontrol->value.integer.value[0] = v->profiles[id].mode;
++		break;
++	case VOICE_CTL_CAPTURE_TYPE:
++		ucontrol->value.integer.value[0] = v->capture_type;
++		break;
++	case VOICE_CTL_PLAY_MODE:
++		ucontrol->value.integer.value[0] = v->play_mode;
++		break;
++	default:
++		ucontrol->value.integer.value[0] = 0;
++		break;
++	}
++	return 0;
++}
++
++static int voice_ctl_put(struct snd_kcontrol *kcontrol,
++			 struct snd_ctl_elem_value *ucontrol)
++{
++	struct udx710_voice *v = snd_kcontrol_chip(kcontrol);
++	unsigned int index = kcontrol->private_value;
++	unsigned long value = ucontrol->value.integer.value[0];
++	int id, ret = 0;
++
++	mutex_lock(&v->lock);
++	switch (index) {
++	case VOICE_CTL_UPDATE_AUDIO_STRUCTURE:
++	case VOICE_CTL_UPDATE_DSP_VBC:
++	case VOICE_CTL_UPDATE_NXP:
++		if (!value)
++			break;
++		id = index - VOICE_CTL_UPDATE_AUDIO_STRUCTURE;
++		if (!v->running) {
++			ret = -ENODEV;
++			break;
++		}
++		ret = voice_profile_load(v, id);
++		if (!ret)
++			v->profiles[id].selected = false;
++		break;
++	case VOICE_CTL_SELECT_AUDIO_STRUCTURE:
++	case VOICE_CTL_SELECT_DSP_VBC:
++	case VOICE_CTL_SELECT_NXP:
++		id = index - VOICE_CTL_SELECT_AUDIO_STRUCTURE;
++		if (!v->running) {
++			ret = -ENODEV;
++			break;
++		}
++		v->profile_mode[id] = value <= 0xff ? ((u32)value << 24) :
++				      (u32)value;
++		v->profiles[id].selected = false;
++		break;
++	case VOICE_CTL_CAPTURE_TYPE:
++		if (value > 2) {
++			ret = -EINVAL;
++			break;
++		}
++		v->capture_type = value;
++		break;
++	case VOICE_CTL_PLAY_MODE:
++		v->play_mode = !!value;
++		if (v->playback.running)
++			ret = voice_set_play_mode(v, true);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++	mutex_unlock(&v->lock);
++	return ret;
++}
++
++static int voice_add_control(struct udx710_voice *v, unsigned int index)
++{
++	struct snd_kcontrol_new control = {
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name = voice_ctl_names[index],
++		.access = SNDRV_CTL_ELEM_ACCESS_READWRITE,
++		.info = voice_ctl_info,
++		.get = voice_ctl_get,
++		.put = voice_ctl_put,
++		.private_value = index,
++	};
++
++	return snd_ctl_add(v->card, snd_ctl_new1(&control, v));
++}
++
++static int voice_create_card(struct udx710_voice *v)
++{
++	unsigned int index;
++	int ret;
++
++	ret = snd_devm_card_new(v->dev, -1, "UDX710Voice", THIS_MODULE, 0,
++				&v->card);
++	if (ret)
++		return ret;
++	ret = snd_pcm_new(v->card, "UDX710 Voice", 0,
++			  v->listen_only ? 0 : 1, 1, &v->pcm);
++	if (ret)
++		return ret;
++	v->pcm->private_data = v;
++	strscpy(v->pcm->name, "UDX710 Voice", sizeof(v->pcm->name));
++	snd_pcm_set_ops(v->pcm, SNDRV_PCM_STREAM_CAPTURE, &voice_pcm_ops);
++	if (!v->listen_only)
++		snd_pcm_set_ops(v->pcm, SNDRV_PCM_STREAM_PLAYBACK,
++				&voice_pcm_ops);
++	for (index = 0; index < VOICE_CTL_MAX; index++) {
++		ret = voice_add_control(v, index);
++		if (ret)
++			return ret;
++	}
++	ret = snd_card_register(v->card);
++	if (ret)
++		return ret;
++	return 0;
++}
++
++static int voice_boot(struct udx710_voice *v)
++{
++	int ret;
++
++	if (v->running)
++		return 0;
++	if (!v->firmware_pos)
++		return -ENODATA;
++	v->voice_scene = false;
++	v->cmd_fault = false;
++	v->open_count = 0;
++	WRITE_ONCE(v->waiting_cmd, 0);
++	WRITE_ONCE(v->have_reply, false);
++	for (int id = 0; id < SND_VBC_PROFILE_MAX; id++)
++		v->profiles[id].selected = false;
++	v->capture.running = false;
++	v->capture.dma_started = false;
++	v->playback.running = false;
++	v->playback.dma_started = false;
++	memset_io(v->smsg, 0, v->smsg_size);
++	if (v->aon_mem && v->aon_mem_size)
++		memset_io(v->aon_mem, 0, v->aon_mem_size);
++	wmb();
++	v->ready = false;
++	reinit_completion(&v->boot_done);
++	ret = voice_access_enable(v, true);
++	if (ret)
++		return ret;
++	ret = voice_boot_start(v);
++	if (ret)
++		return ret;
++	ret = wait_for_completion_timeout(&v->boot_done,
++					  msecs_to_jiffies(VOICE_BOOT_TIMEOUT_MS));
++	if (!ret)
++		return -ETIMEDOUT;
++	v->running = true;
++	ret = bus_rescan_devices(&platform_bus_type);
++	if (ret)
++		dev_dbg(v->dev, "bus rescan: %d\n", ret);
++	return 0;
++}
++
++static ssize_t agdsp_store(struct device *dev, struct device_attribute *attr,
++			   const char *buffer, size_t count)
++{
++	struct udx710_voice *v = dev_get_drvdata(dev);
++	size_t space;
++
++	if (!v)
++		return -ENODEV;
++	if (v->running)
++		return -EBUSY;
++	space = v->dsp_mem_size - v->firmware_pos;
++	if (count > space)
++		return -ENOSPC;
++	if (!v->firmware_pos)
++		memset_io(v->dsp_mem, 0, v->dsp_mem_size);
++	memcpy_toio(v->dsp_mem + v->firmware_pos, buffer, count);
++	wmb();
++	v->firmware_pos += count;
++	return count;
++}
++
++static ssize_t start_store(struct device *dev, struct device_attribute *attr,
++			   const char *buffer, size_t count)
++{
++	struct udx710_voice *v = dev_get_drvdata(dev);
++	bool enable;
++	int ret;
++
++	if (!v)
++		return -ENODEV;
++	ret = kstrtobool(buffer, &enable);
++	if (ret)
++		return ret;
++	if (!enable)
++		return count;
++	mutex_lock(&v->lock);
++	ret = voice_boot(v);
++	mutex_unlock(&v->lock);
++	return ret ? ret : count;
++}
++
++static ssize_t stop_store(struct device *dev, struct device_attribute *attr,
++			  const char *buffer, size_t count)
++{
++	struct udx710_voice *v = dev_get_drvdata(dev);
++	int ret;
++
++	if (!v)
++		return -ENODEV;
++	mutex_lock(&v->lock);
++	if (v->open_count) {
++		mutex_unlock(&v->lock);
++		return -EBUSY;
++	}
++	if (v->running || v->cmd_fault || v->firmware_pos) {
++		/* boot 失败后固件写指针可能卡死（ENOSPC），兜底恢复 */
++		voice_boot_stop(v);
++		voice_access_enable(v, false);
++		v->ready = false;
++		v->running = false;
++		v->firmware_pos = 0;
++		v->voice_scene = false;
++		v->cmd_fault = false;
++		for (int id = 0; id < SND_VBC_PROFILE_MAX; id++)
++			v->profiles[id].selected = false;
++	}
++	mutex_unlock(&v->lock);
++	ret = 0;
++	return ret ? ret : count;
++}
++
++static ssize_t status_show(struct device *dev, struct device_attribute *attr,
++			   char *buffer)
++{
++	struct udx710_voice *v = dev_get_drvdata(dev);
++
++	if (!v)
++		return -ENODEV;
++	return sysfs_emit(buffer,
++			  "running=%u ready=%u fault=%u firmware=%zu/%zu capture_type=%u play_mode=%u listen_only=%u\n",
++			  v->running, v->ready, v->cmd_fault, v->firmware_pos,
++			  v->dsp_mem_size,
++			  v->capture_type, v->play_mode, v->listen_only);
++}
++
++static DEVICE_ATTR_WO(agdsp);
++static DEVICE_ATTR_WO(start);
++static DEVICE_ATTR_WO(stop);
++static DEVICE_ATTR_RO(status);
++
++static struct attribute *voice_attrs[] = {
++	&dev_attr_agdsp.attr,
++	&dev_attr_start.attr,
++	&dev_attr_stop.attr,
++	&dev_attr_status.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(voice);
++
++static void voice_stream_init(struct udx710_voice *v, struct voice_stream *s,
++			      bool capture, u32 offset, u32 size)
++{
++	unsigned int index;
++
++	memset(s, 0, sizeof(*s));
++	s->voice = v;
++	s->direction = capture ? DMA_DEV_TO_MEM : DMA_MEM_TO_DEV;
++	s->dma_name = capture ? "voice_c" : "voice_pcm_p";
++	s->mcdt_channel = capture ? VOICE_MCDT_ADC_CHANNEL :
++				   VOICE_MCDT_DAC_CHANNEL;
++	s->mcdt_watermark = capture ? VOICE_MCDT_ADC_WATERMARK :
++				      VOICE_MCDT_DAC_WATERMARK;
++	s->dma_uid = capture ? VOICE_MCDT_ADC_UID : VOICE_MCDT_DAC_UID;
++	s->region_offset = offset;
++	s->region_size = size;
++	for (index = 0; index < VOICE_MAX_PERIODS; index++) {
++		s->period[index].stream = s;
++		s->period[index].index = index;
++	}
++	spin_lock_init(&s->lock);
++	spin_lock_init(&s->submit_lock);
++	INIT_WORK(&s->resubmit_work, voice_resubmit_work);
++	INIT_WORK(&s->playback_start_work, voice_playback_start_work);
++	INIT_DELAYED_WORK(&s->playback_work, voice_playback_tick);
++	INIT_DELAYED_WORK(&s->capture_work, voice_capture_tick);
++}
++
++static int voice_probe(struct platform_device *pdev)
++{
++	struct udx710_voice *v;
++	u32 half;
++	int ret;
++
++	v = devm_kzalloc(&pdev->dev, sizeof(*v), GFP_KERNEL);
++	if (!v)
++		return -ENOMEM;
++	v->dev = &pdev->dev;
++	mutex_init(&v->lock);
++	mutex_init(&v->cmd_lock);
++	spin_lock_init(&v->smsg_lock);
++	init_completion(&v->boot_done);
++	init_completion(&v->cmd_done);
++	v->capture_type = 2;
++	v->play_mode = 1;
++	v->listen_only = of_property_read_bool(pdev->dev.of_node,
++					       "sprd,listen-only");
++	if (v->listen_only)
++		v->capture_type = 0;
++	v->profiles[SND_VBC_PROFILE_AUDIO_STRUCTURE].name =
++		"/vendor/firmware/audio_structure";
++	v->profiles[SND_VBC_PROFILE_DSP].name = "/vendor/firmware/dsp_vbc";
++	v->profiles[SND_VBC_PROFILE_NXP].name = "/vendor/firmware/cvs";
++
++	ret = voice_parse_boot_controls(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "boot controls\n");
++	ret = voice_parse_agdsp_access(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "agdsp access\n");
++	ret = voice_parse_audcp_ahb(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "audcp ahb\n");
++	ret = voice_parse_memory(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "audio memory\n");
++	ret = voice_map_memory(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "map audio memory\n");
++	ret = voice_mbox_init(v);
++	if (ret)
++		return dev_err_probe(v->dev, ret, "mailbox\n");
++
++	half = min_t(u32, v->ddr32_size / 2, VOICE_MAX_BUFFER_BYTES);
++	if (!half)
++		return -ENOSPC;
++	voice_stream_init(v, &v->capture, true, 0, half);
++	voice_stream_init(v, &v->playback, false, half, half);
++	platform_set_drvdata(pdev, v);
++	ret = voice_create_card(v);
++	if (ret)
++		goto free_mbox;
++	ret = sysfs_create_groups(&pdev->dev.kobj, voice_groups);
++	if (ret)
++		goto free_mbox;
++	return 0;
++free_mbox:
++	if (v->mbox)
++		mbox_free_channel(v->mbox);
++	return ret;
++}
++
++static void voice_remove(struct platform_device *pdev)
++{
++	struct udx710_voice *v = platform_get_drvdata(pdev);
++	int id;
++
++	if (!v)
++		return;
++	sysfs_remove_groups(&pdev->dev.kobj, voice_groups);
++	voice_stream_stop_dma(&v->capture);
++	voice_stream_stop_dma(&v->playback);
++	if (v->capture.dma)
++		dmaengine_terminate_sync(v->capture.dma);
++	if (v->playback.dma)
++		dmaengine_terminate_sync(v->playback.dma);
++	voice_stream_put_resources(&v->capture);
++	voice_stream_put_resources(&v->playback);
++	if (v->running) {
++		if (!v->cmd_fault)
++			voice_boot_stop(v);
++		voice_access_enable(v, false);
++	}
++	if (v->mbox)
++		mbox_free_channel(v->mbox);
++	for (id = 0; id < SND_VBC_PROFILE_MAX; id++)
++		kfree(v->profiles[id].data);
++}
++
++static const struct of_device_id voice_of_match[] = {
++	{ .compatible = "sprd,udx710-voice" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, voice_of_match);
++
++static struct platform_driver voice_driver = {
++	.driver = {
++		.name = "udx710-voice",
++		.of_match_table = voice_of_match,
++	},
++	.probe = voice_probe,
++	.remove = voice_remove,
++};
++module_platform_driver(voice_driver);
++
++MODULE_DESCRIPTION("Minimal UDX710 AGDSP bidirectional voice PCM");
++MODULE_LICENSE("GPL");

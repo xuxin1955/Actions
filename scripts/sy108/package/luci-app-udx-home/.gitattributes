@@ -1,0 +1,9 @@
+# 只锁这一个目录，仓库其它文件仍走各平台默认（根目录无 .gitattributes，
+# Windows 上 core.autocrlf=true，检出即 CRLF）。
+#
+# 为什么 libexec 必须保持 LF：这些脚本在设备上由 /bin/sh 执行，
+# 行尾多一个 \r 就会被当成命令的一部分（set -u\r、then\r 之类），
+# 症状是脚本一句话都不执行、退出码还是 0，比报错更难查。
+# 顺带把工作区也钉成 LF，这样「从 Windows 工作区直接进构建容器」和
+# 「Linux 上重新 clone」两条路径拿到的是同一份字节。
+root/usr/libexec/* text eol=lf
