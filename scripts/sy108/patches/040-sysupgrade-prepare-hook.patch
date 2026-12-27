@@ -11,7 +11,7 @@
  	local conf_tar="$1"
  	local disabled
  	local err
-@@ -438,6 +442,9 @@
+@@ -457,6 +461,9 @@
  fi
  
  install_bin /sbin/upgraded

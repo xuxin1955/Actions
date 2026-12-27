@@ -342,7 +342,7 @@ g_create() {
 		fi
 		g_link "$UDX_G/functions/acm.maint" "$UDX_G/configs/c.1/acm.maint" || return 1
 	fi
-	g_adb_setup || return 1
+	[ -e /etc/udx-recovery-root ] || g_adb_setup || return 1
 	g_affinity_apply || g_error 'CPU affinity unavailable; retaining default scheduling'
 	g_boot_mark 'event=udc-bind-begin'
 	g_write "$UDX_G/UDC" "$UDX_UDC" || return 1
@@ -363,9 +363,11 @@ g_destroy() {
 		"$UDX_UDC") g_write "$UDX_G/UDC" '' || return 1;;
 		*) g_error 'owned gadget is bound to an unexpected controller'; return 1;;
 	esac
-	/etc/init.d/adbd stop >/dev/null 2>&1 || true
-	if grep -qs " $UDX_ADB_FFS " /proc/mounts; then
-		umount "$UDX_ADB_FFS" 2>/dev/null || true
+	if [ ! -e /etc/udx-recovery-root ]; then
+		/etc/init.d/adbd stop >/dev/null 2>&1 || true
+		if grep -qs " $UDX_ADB_FFS " /proc/mounts; then
+			umount "$UDX_ADB_FFS" 2>/dev/null || true
+		fi
 	fi
 	for path in "$UDX_G/os_desc/c.1" "$UDX_G/configs/c.1/acm.maint" \
 		"$UDX_G/configs/c.1/adb" "$UDX_G"/configs/c.1/*.usb0; do

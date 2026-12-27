@@ -1,6 +1,6 @@
 --- a/package/network/services/dnsmasq/files/dnsmasq.init
 +++ b/package/network/services/dnsmasq/files/dnsmasq.init
-@@ -1293,6 +1293,12 @@
+@@ -1535,6 +1535,12 @@
  		[ -n "$instance_netdev" ] && procd_set_param netdev $instance_netdev
  
  	procd_add_jail dnsmasq ubus log
