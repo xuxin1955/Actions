@@ -59,8 +59,6 @@ if ! uci -q get dhcp.usbmgmt >/dev/null; then
 	uci set dhcp.usbmgmt.ndp=disabled
 	uci set dhcp.usbmgmt.dhcpv4=server
 fi
-# Older installs already own dhcp.usbmgmt but predate the dnsmasq dhcpv4 mode;
-# keep DHCPv4 serving on the USB management bridge on every boot.
 uci -q set dhcp.usbmgmt.dhcpv4=server
 if ! uci -q get firewall.usbmgmt >/dev/null; then
 	uci set firewall.usbmgmt=zone
