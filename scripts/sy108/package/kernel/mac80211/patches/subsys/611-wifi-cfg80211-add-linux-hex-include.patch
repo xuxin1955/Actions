@@ -1,0 +1,19 @@
+From: sy108 <sy108@localhost>
+Subject: [PATCH] wifi: cfg80211: include linux/hex.h for mac_pton()
+
+Linux 7.4 moved mac_pton() from linux/etherdevice.h to linux/hex.h.
+net/wireless/sysfs.c calls mac_pton() without including linux/hex.h,
+which fails to build on 7.4 kernels with an implicit declaration error.
+
+Signed-off-by: sy108 <sy108@localhost>
+---
+--- a/net/wireless/sysfs.c
++++ b/net/wireless/sysfs.c
+@@ -14,6 +14,7 @@
+ #include <linux/nl80211.h>
+ #include <linux/rtnetlink.h>
+ #include <net/cfg80211.h>
++#include <linux/hex.h>
+ #include "sysfs.h"
+ #include "core.h"
+ #include "rdev-ops.h"

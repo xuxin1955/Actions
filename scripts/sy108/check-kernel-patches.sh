@@ -35,13 +35,13 @@ if [ ! -d "$PATCH_DIR" ]; then
 fi
 
 NPATCH=$(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l | tr -d ' ')
-EXPECT_PATCHES=23
+EXPECT_PATCHES=24
 echo "== kernel patch check: $KVER against $NPATCH patches"
 if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
 	echo "::error::expected $EXPECT_PATCHES kernel patches, found $NPATCH"
 	exit 2
 fi
-NEW_PATCHES="0013-sy108-typec-detection.patch 0014-sy108-mcu-raw-frames.patch 0015-drivers-dma-sprd-dma-agcp-defer-poll-sync.patch 0016-sound-soc-sprd-mcdt-dma-start-bit.patch 0017-sound-soc-sprd-add-udx710-minimal-voice.patch 0018-arm64-dts-sprd-enable-udx710-voice.patch 0019-drivers-mailbox-sprd-clear-agdsp-fifo-reset.patch 0020-drivers-soc-sprd-sipc-wwan-expose-all-at-rings.patch 0021-drivers-usb-dwc3-sy108-role-switch.patch 0022-drivers-phy-sprd-orca-usb-allow-runtime-role-switch.patch 0023-drivers-usb-host-xhci-plat-orca-host-mode.patch"
+NEW_PATCHES="0013-sy108-typec-detection.patch 0014-sy108-mcu-raw-frames.patch 0015-drivers-dma-sprd-dma-agcp-defer-poll-sync.patch 0016-sound-soc-sprd-mcdt-dma-start-bit.patch 0017-sound-soc-sprd-add-udx710-minimal-voice.patch 0018-arm64-dts-sprd-enable-udx710-voice.patch 0019-drivers-mailbox-sprd-clear-agdsp-fifo-reset.patch 0020-drivers-soc-sprd-sipc-wwan-expose-all-at-rings.patch 0021-drivers-usb-dwc3-sy108-role-switch.patch 0022-drivers-phy-sprd-orca-usb-allow-runtime-role-switch.patch 0023-drivers-usb-host-xhci-plat-orca-host-mode.patch 0024-net-permit-ieee80211_ptr-even-with-no-CFG80211.patch"
 for p in $NEW_PATCHES; do
 	[ -f "$PATCH_DIR/$p" ] || { echo "::error::missing kernel patch: $p" >&2; exit 2; }
 done
@@ -133,11 +133,61 @@ if [ ! -f "$TREE/arch/arm64/boot/dts/sprd/udx710-sy108.dts" ]; then
 	echo "::error::kernel patch landing check: missing arch/arm64/boot/dts/sprd/udx710-sy108.dts"
 	land_fail=$((land_fail+1))
 fi
+if ! grep -qF 'config CFG80211_HEADERS' "$TREE/net/wireless/Kconfig" 2>/dev/null || \
+   ! grep -qF 'IS_ENABLED(CONFIG_CFG80211_HEADERS)' "$TREE/include/linux/netdevice.h" 2>/dev/null; then
+	echo "::error::kernel patch landing check: CFG80211_HEADERS not found (0024-net-permit-ieee80211_ptr-even-with-no-CFG80211.patch)"
+	land_fail=$((land_fail+1))
+fi
 if [ "$land_fail" -gt 0 ]; then
 	echo "::error::$land_fail kernel patch landing check(s) failed on linux-$KVER. 补丁逻辑未完整落地，已阻断编译。"
 	exit 1
 fi
 echo "== landing check OK"
+
+MAC_PATCH_DIR="$GITHUB_WORKSPACE/scripts/sy108/package/kernel/mac80211/patches/subsys"
+[ -d "$MAC_PATCH_DIR" ] || MAC_PATCH_DIR="$(dirname "$OW")/scripts/sy108/package/kernel/mac80211/patches/subsys"
+if [ ! -d "$MAC_PATCH_DIR" ]; then
+	echo "::error::mac80211 patch dir not found" >&2
+	exit 2
+fi
+MAC_MK="$OW/package/kernel/mac80211/Makefile"
+BPVER=$(sed -n 's/^PKG_SOURCE_VERSION:= *//p' "$MAC_MK" 2>/dev/null | head -1)
+if [ -z "$BPVER" ]; then
+	echo "::error::cannot parse PKG_SOURCE_VERSION from $MAC_MK for mac80211 patch check"
+	exit 2
+fi
+P611="$MAC_PATCH_DIR/611-wifi-cfg80211-add-linux-hex-include.patch"
+P900="$MAC_PATCH_DIR/900-mac80211-fix-hw-addr-list-count.patch"
+for p in "$P611" "$P900"; do
+	[ -f "$p" ] || { echo "::error::mac80211 patch not found: $(basename "$p")" >&2; exit 2; }
+done
+echo "== mac80211 patch check: backports-$BPVER"
+MWORK=$(mktemp -d) || exit 2
+curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "$MWORK/backports.tar.zst" \
+	"https://github.com/openwrt/backports/releases/download/backports-v$BPVER/backports-$BPVER.tar.zst" || {
+	echo "::error::backports source download failed"
+	rm -rf "$MWORK"; exit 2
+}
+tar --zstd -xf "$MWORK/backports.tar.zst" -C "$MWORK" || { echo "::error::backports extract failed"; rm -rf "$MWORK"; exit 2; }
+MTREE=$(find "$MWORK" -mindepth 1 -maxdepth 1 -type d | head -1)
+for p in "$P611" "$P900"; do
+	rel=$(basename "$p")
+	out=$(patch -p1 --batch --forward --no-backup-if-mismatch --fuzz=0 --dry-run -d "$MTREE" -i "$p" 2>&1)
+	rc=$?
+	if [ $rc -eq 0 ] && ! printf '%s\n' "$out" | grep -qiE 'fuzz|offset'; then
+		echo "  [OK]   $rel (mac80211)"
+	elif [ $rc -eq 0 ]; then
+		echo "  [FUZZ] $rel (mac80211)"
+		echo "::warning::mac80211 patch applied with fuzz/offset: $rel"
+		printf '%s\n' "$out" | grep -iE 'fuzz|offset' | sed 's/^/         /'
+	else
+		echo "  [FAIL] $rel (mac80211)"
+		echo "::error::mac80211 patch failed: $rel"
+		printf '%s\n' "$out" | grep -iE 'Hunk|FAILED|can.t find|malformed' | head -12 | sed 's/^/         /'
+		rm -rf "$MWORK"; exit 1
+	fi
+done
+rm -rf "$MWORK"
 
 PROCD_MK="$OW/package/system/procd/Makefile"
 PROCD_VER=$(sed -n 's/^PKG_SOURCE_VERSION:= *//p' "$PROCD_MK" 2>/dev/null | head -1)

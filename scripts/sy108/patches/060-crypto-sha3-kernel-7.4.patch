@@ -1,5 +1,14 @@
 --- a/package/kernel/linux/modules/crypto.mk
 +++ b/package/kernel/linux/modules/crypto.mk
+@@ -309,7 +309,7 @@
+ 
+ define KernelPackage/crypto-gcm
+   TITLE:=GCM/GMAC CryptoAPI module
+-  DEPENDS:=+kmod-crypto-ctr +kmod-crypto-ghash +kmod-crypto-null
++  DEPENDS:=+kmod-crypto-ctr +!LINUX_7_4:kmod-crypto-ghash +kmod-crypto-null
+   KCONFIG:=CONFIG_CRYPTO_GCM
+   FILES:=$(LINUX_DIR)/crypto/gcm.ko
+   AUTOLOAD:=$(call AutoLoad,09,gcm)
 @@ -345,7 +345,7 @@
  
  define KernelPackage/crypto-ghash
