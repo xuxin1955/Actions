@@ -80,7 +80,7 @@
 		sprd,mailbox-core = <0x5>;
 		status = "disabled";
 	};
-	audio-dsp-dump@0 {
+	audio-dsp-dump-log {
 		compatible = "sprd,audio_dsp_log";
 		sprd-usemem-type = <0x5>;
 		sprd-dst = [01];
@@ -89,7 +89,7 @@
 		sprd-rxblocksize = <0x2000>;
 		status = "disabled";
 	};
-	audio-dsp-dump@1 {
+	audio-dsp-dump-pcm {
 		compatible = "sprd,audio_dsp_pcm";
 		sprd-usemem-type = <0x5>;
 		sprd-dst = [01];
@@ -98,7 +98,7 @@
 		sprd-rxblocksize = <0x2000>;
 		status = "disabled";
 	};
-	audio-dsp-dump@2 {
+	audio-dsp-dump-mem {
 		compatible = "sprd,audio_dsp_mem";
 		sprd-usemem-type = <0x9>;
 		sprd-usemem-bytes = <0x80000>;
@@ -131,6 +131,7 @@
 	};
 	sbridge@0 {
 		compatible = "sprd,slog_bridge";
+		reg = <0x0 0x0 0x0 0x0>;
 		sprd,tx_is_usb = <0x1>;
 		sprd,tx_dst = <0x0>;
 		sprd,rx_dst = <0x1 0x2 0x5 0x7 0x8>;

@@ -152,6 +152,8 @@ poweroff@1820 {
 
 tsensor@1b34 {
 	compatible = "sprd,sc27xx-tsensor", "sprd,sc2730-tsensor";
+	#address-cells = <0x1>;
+	#size-cells = <0x0>;
 	#thermal-sensor-cells = <0x1>;
 	reg = <0x1b34>;
 	osc-tsensor@0 {

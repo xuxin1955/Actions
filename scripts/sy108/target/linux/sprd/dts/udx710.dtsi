@@ -267,6 +267,7 @@
 			};
 			i2s0: i2s@25000000 {
 				compatible = "sprd,i2s";
+				reg = <0x0 0x25000000 0x0 0x1000>;
 				status = "disabled";
 			};
 		};
@@ -751,7 +752,7 @@
 					phy-names = "usb2-phy", "usb3-phy";
 				};
 			};
-			pcie0@2b100000 {
+			pcie@2b100000 {
 			status = "disabled";
 				compatible = "sprd,orca-pcie";
 				reg = <0x0 0x2b100000 0x0 0x100000 0x2 0x7000000 0x0 0x100000>;
@@ -770,9 +771,10 @@
 				sprd,pcie-shutdown-syscons = <&pmu_apb 0x0 0x0 0x3a0 0x10 0x10 &ipa_ahb 0x0 0x0 0x0 0x20 0x0 &pmu_apb 0x0 0x0 0x394 0x200 0x200>;
 				sprd,pcie-resume-syscons = <&pmu_apb 0x0 0xc8 0x394 0x200 0x0 &pmu_apb 0x2 0x0 0x418 0xf000 0x4000 &ipa_ahb 0x0 0xc8 0x0 0x20 0x20 &pmu_apb 0x0 0x64 0x3a0 0x10 0x10 &pmu_apb 0x0 0x7d0 0x3a0 0x10 0x0>;
 				sprd,pcie-suspend-syscons = <&pmu_apb 0x0 0x5 0x3a0 0x10 0x10 &ipa_ahb 0x0 0x0 0x0 0x20 0x0 &pmu_apb 0x0 0x0 0x394 0x200 0x200>;
-				dummy@0 {
+				msi_int {
 					label = "msi_int";
 					interrupt-parent = <&gic>;
+					interrupt-controller;
 					#interrupt-cells = <0x3>;
 					interrupts = <0x0 0x16 0x4>;
 				};
@@ -880,7 +882,7 @@
 					};
 				};
 				port@1 {
-					reg = <0x0>;
+					reg = <0x1>;
 					funnel_78002000_port_1_endpoint: endpoint {
 						slave-mode;
 						remote-endpoint = <&funnel_7a004000_port_0_endpoint>;
@@ -922,14 +924,14 @@
 					};
 				};
 				port@1 {
-					reg = <0x0>;
+					reg = <0x1>;
 					funnel_7a001000_port_1_endpoint: endpoint {
 						slave-mode;
 						remote-endpoint = <&etm_7b040000_port_endpoint>;
 					};
 				};
 				port@2 {
-					reg = <0x1>;
+					reg = <0x2>;
 					funnel_7a001000_port_2_endpoint: endpoint {
 						slave-mode;
 						remote-endpoint = <&etm_7b140000_port_endpoint>;
@@ -943,12 +945,16 @@
 			clocks = <&ext_26m>;
 			clock-names = "apb_pclk";
 			status = "disabled";
+			#address-cells = <0x1>;
+			#size-cells = <0x0>;
 			port@0 {
+				reg = <0x0>;
 				etf_7a002000_port_0_endpoint: endpoint {
 					remote-endpoint = <&funnel_7a004000_port_1_endpoint>;
 				};
 			};
 			port@1 {
+				reg = <0x1>;
 				etf_7a002000_port_1_endpoint: endpoint {
 					slave-mode;
 					remote-endpoint = <&funnel_7a001000_port_0_endpoint>;
@@ -971,7 +977,7 @@
 					};
 				};
 				port@1 {
-					reg = <0x0>;
+					reg = <0x1>;
 					funnel_7a004000_port_1_endpoint: endpoint {
 						slave-mode;
 						remote-endpoint = <&etf_7a002000_port_0_endpoint>;
