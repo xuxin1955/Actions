@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/dts-v1/;
+#include "udx710-sy108.dtsi"
+&{/chosen} {
+	udx,boot-policy = "openwrt-v1";
+	udx,boot-target = "openwrt";
+
+	bootargs = "console=ttyS0,115200n8 earlycon loglevel=7 udx.nv=native-exclusive ubi.mtd=ubipac ubi.block=0,rootfs root=/dev/ubiblock0_21 rootfstype=squashfs ro rootwait";
+};
+
+&{/soc/ipa@2e000000} {
+
+	sprd,ap-eth-ul-tx = <0 1024>;
+	sprd,ap-eth-ul-rx = <0 1024>;
+};
+
+&pamu3 {
+
+	resets = <&usb_reset 2>;
+	status = "okay";
+};
+
+&usb1_dwc3 {
+	sprd,pamu3-offload;
+
+	snps,rx-thr-num-pkt = /bits/ 8 <4>;
+	snps,rx-max-burst = /bits/ 8 <4>;
+	snps,dis-u1-entry-quirk;
+	snps,dis-u2-entry-quirk;
+};

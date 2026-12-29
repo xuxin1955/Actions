@@ -1,7 +1,34 @@
+diff --git a/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
+new file mode 100644
+index 0000000..2742d9a
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
+@@ -0,0 +1,20 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/reset/sprd,sc2730-poweroff.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: Spreadtrum SC2730 PMIC system power-off
++maintainers:
++  - Baolin Wang <baolin.wang@unisoc.com>
++description: |
++  SC2730 system power-off block under the ADI/SPI PMIC. The power-down
++  sequence executes in the sleepable system power-off preparation phase,
++  with PSCI as the final firmware fallback.
++properties:
++  compatible:
++    const: sprd,sc2730-poweroff
++  reg:
++    items:
++      - const: 0x1820
++required: [compatible, reg]
++additionalProperties: false
 diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index fc5d1a0..8b56fbd 100644
 --- a/arch/arm64/kernel/Makefile
 +++ b/arch/arm64/kernel/Makefile
-@@ -82,6 +82,7 @@
+@@ -82,6 +82,7 @@ $(obj)/vdso32-wrap.o: $(obj)/vdso32/vdso.so
  
  obj-y					+= probes/
  obj-y					+= head.o
@@ -10,7 +37,9 @@ diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
  
  ifeq ($(CONFIG_DEBUG_EFI),y)
 diff --git a/arch/arm64/kernel/udx710-trial.c b/arch/arm64/kernel/udx710-trial.c
---- a/arch/arm64/kernel/udx710-trial.c
+new file mode 100644
+index 0000000..c488bf9
+--- /dev/null
 +++ b/arch/arm64/kernel/udx710-trial.c
 @@ -0,0 +1,113 @@
 +// SPDX-License-Identifier: GPL-2.0-only
@@ -126,31 +155,8 @@ diff --git a/arch/arm64/kernel/udx710-trial.c b/arch/arm64/kernel/udx710-trial.c
 +	return trial_checkpoint(UDX_RTC_KERNEL_EARLY, UDX_RTC_DRIVER_FRAMEWORK);
 +}
 +core_initcall(udx710_trial_core);
-diff --git a/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
---- a/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
-+++ b/Documentation/devicetree/bindings/power/reset/sprd,sc2730-poweroff.yaml
-@@ -0,0 +1,20 @@
-+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-+%YAML 1.2
-+---
-+$id: http://devicetree.org/schemas/power/reset/sprd,sc2730-poweroff.yaml#
-+$schema: http://devicetree.org/meta-schemas/core.yaml#
-+title: Spreadtrum SC2730 PMIC system power-off
-+maintainers:
-+  - Baolin Wang <baolin.wang@unisoc.com>
-+description: |
-+  SC2730 system power-off block under the ADI/SPI PMIC. The power-down
-+  sequence executes in the sleepable system power-off preparation phase,
-+  with PSCI as the final firmware fallback.
-+properties:
-+  compatible:
-+    const: sprd,sc2730-poweroff
-+  reg:
-+    items:
-+      - const: 0x1820
-+required: [compatible, reg]
-+additionalProperties: false
 diff --git a/drivers/power/reset/sc27xx-poweroff.c b/drivers/power/reset/sc27xx-poweroff.c
+index a937824..d937d03 100644
 --- a/drivers/power/reset/sc27xx-poweroff.c
 +++ b/drivers/power/reset/sc27xx-poweroff.c
 @@ -5,10 +5,12 @@
@@ -166,7 +172,7 @@ diff --git a/drivers/power/reset/sc27xx-poweroff.c b/drivers/power/reset/sc27xx-
  #include <linux/regmap.h>
  #include <linux/syscore_ops.h>
  
-@@ -56,8 +58,73 @@
+@@ -56,8 +58,73 @@ static void sc27xx_poweroff_do_poweroff(void)
  	regmap_write(regmap, SC27XX_PWR_PD_HW, SC27XX_PWR_OFF_EN);
  }
  
@@ -240,7 +246,7 @@ diff --git a/drivers/power/reset/sc27xx-poweroff.c b/drivers/power/reset/sc27xx-
  	if (regmap)
  		return -EINVAL;
  
-@@ -72,7 +139,8 @@
+@@ -72,7 +139,8 @@ static int sc27xx_poweroff_probe(struct platform_device *pdev)
  
  static const struct platform_device_id sc27xx_poweroff_id_table[] = {
  	{ "sc2731-poweroff" },
@@ -250,14 +256,16 @@ diff --git a/drivers/power/reset/sc27xx-poweroff.c b/drivers/power/reset/sc27xx-
  };
  MODULE_DEVICE_TABLE(platform, sc27xx_poweroff_id_table);
  
-@@ -87,4 +155,4 @@
+@@ -87,4 +155,4 @@ module_platform_driver(sc27xx_poweroff_driver);
  
  MODULE_DESCRIPTION("Power off driver for SC27XX PMIC Device");
  MODULE_AUTHOR("Baolin Wang <baolin.wang@unisoc.com>");
 -MODULE_LICENSE("GPL v2");
 +MODULE_LICENSE("GPL");
 diff --git a/include/linux/udx710-trial.h b/include/linux/udx710-trial.h
---- a/include/linux/udx710-trial.h
+new file mode 100644
+index 0000000..f5d36f5
+--- /dev/null
 +++ b/include/linux/udx710-trial.h
 @@ -0,0 +1,21 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */

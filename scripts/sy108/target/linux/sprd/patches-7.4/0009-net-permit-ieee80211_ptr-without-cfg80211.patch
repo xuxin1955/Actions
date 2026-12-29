@@ -1,6 +1,8 @@
+diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
+index 6c0c38d..6bee64e 100644
 --- a/include/linux/netdevice.h
 +++ b/include/linux/netdevice.h
-@@ -2386,7 +2386,7 @@
+@@ -2386,7 +2386,7 @@ struct net_device {
  #if IS_ENABLED(CONFIG_TIPC)
  	struct tipc_bearer __rcu *tipc_ptr;
  #endif
@@ -9,9 +11,11 @@
  	struct wireless_dev	*ieee80211_ptr;
  #endif
  #if IS_ENABLED(CONFIG_IEEE802154) || IS_ENABLED(CONFIG_6LOWPAN)
+diff --git a/net/batman-adv/hard-interface.c b/net/batman-adv/hard-interface.c
+index c5bc60d..f32f4d8 100644
 --- a/net/batman-adv/hard-interface.c
 +++ b/net/batman-adv/hard-interface.c
-@@ -333,7 +333,7 @@
+@@ -333,7 +333,7 @@ static bool batadv_is_cfg80211_netdev(struct net_device *net_device)
  	if (!net_device)
  		return false;
  
@@ -20,9 +24,11 @@
  	/* cfg80211 drivers have to set ieee80211_ptr */
  	if (net_device->ieee80211_ptr)
  		return true;
+diff --git a/net/wireless/Kconfig b/net/wireless/Kconfig
+index 2d67b5f..c984073 100644
 --- a/net/wireless/Kconfig
 +++ b/net/wireless/Kconfig
-@@ -33,6 +33,9 @@
+@@ -33,6 +33,9 @@ config CFG80211
  
  	  When built as a module it will be called cfg80211.
  

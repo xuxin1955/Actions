@@ -1,7 +1,87 @@
+diff --git a/Documentation/devicetree/bindings/sound/sprd,udx710-voice.yaml b/Documentation/devicetree/bindings/sound/sprd,udx710-voice.yaml
+new file mode 100644
+index 0000000..3ef0c43
+--- /dev/null
++++ b/Documentation/devicetree/bindings/sound/sprd,udx710-voice.yaml
+@@ -0,0 +1,73 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/sound/sprd,udx710-voice.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: UDX710 minimal AGDSP voice PCM
++
++description:
++  Minimal full-duplex voice PCM transport for the UDX710/SY108 audio DSP.
++  Capture uses MCDT CH2 ADC (downlink) and playback uses MCDT CH1 DAC
++  (uplink injection).  The AGDSP firmware and the VBC profile files are
++  loaded by the driver at runtime.
++
++maintainers:
++  - Jason Liu <jason-liu-4980@users.noreply.github.com>
++
++properties:
++  compatible:
++    const: sprd,udx710-voice
++
++  memory-region:
++    maxItems: 1
++    description:
++      Reserved DDR region containing the AP/AGDSP shared message ring,
++      command block, profile shared memory and DMA buffers.
++
++  mboxes:
++    maxItems: 1
++    description: Mailbox channel used as the AGDSP doorbell.
++
++  mbox-names:
++    items:
++      - const: agdsp
++
++  dmas:
++    maxItems: 2
++    description:
++      AGCP DMA request specifiers for voice capture (UID 12) and voice
++      playback (UID 6).
++
++  dma-names:
++    items:
++      - const: voice_c
++      - const: voice_pcm_p
++
++  sprd,listen-only:
++    type: boolean
++    description:
++      If present, expose only the capture PCM.  The AGDSP voice scene is
++      still started, but the capture type defaults to downlink-only.
++
++required:
++  - compatible
++  - memory-region
++  - mboxes
++  - mbox-names
++  - dmas
++  - dma-names
++
++additionalProperties: false
++
++examples:
++  - |
++    voice {
++        compatible = "sprd,udx710-voice";
++        memory-region = <&audio_mem>;
++        mboxes = <&mailbox 5>;
++        mbox-names = "agdsp";
++        dmas = <&audcp_dma 12>, <&audcp_dma 6>;
++        dma-names = "voice_c", "voice_pcm_p";
++    };
++...
 diff --git a/sound/soc/sprd/Kconfig b/sound/soc/sprd/Kconfig
+index 8ddfe55..d51834b 100644
 --- a/sound/soc/sprd/Kconfig
 +++ b/sound/soc/sprd/Kconfig
-@@ -17,4 +17,15 @@
+@@ -17,4 +17,15 @@ config SND_SOC_SPRD_MCDT
  	  is used for sound stream transmission between audio subsystem
  	  and other AP/CP subsystem.
  
@@ -18,9 +98,10 @@ diff --git a/sound/soc/sprd/Kconfig b/sound/soc/sprd/Kconfig
 +
  endmenu
 diff --git a/sound/soc/sprd/Makefile b/sound/soc/sprd/Makefile
+index c363994..ca14cc3 100644
 --- a/sound/soc/sprd/Makefile
 +++ b/sound/soc/sprd/Makefile
-@@ -6,3 +6,6 @@
+@@ -6,3 +6,6 @@ snd-soc-sprd-platform-y := sprd-pcm-dma.o sprd-pcm-compress.o
  obj-$(CONFIG_SND_SOC_SPRD) += snd-soc-sprd-platform.o
  
  obj-$(CONFIG_SND_SOC_SPRD_MCDT) += sprd-mcdt.o
@@ -29,6 +110,7 @@ diff --git a/sound/soc/sprd/Makefile b/sound/soc/sprd/Makefile
 +snd-soc-udx710-voice-y := udx710-voice.o
 diff --git a/sound/soc/sprd/udx710-vbc.h b/sound/soc/sprd/udx710-vbc.h
 new file mode 100644
+index 0000000..bd1bce1
 --- /dev/null
 +++ b/sound/soc/sprd/udx710-vbc.h
 @@ -0,0 +1,873 @@
@@ -907,6 +989,7 @@ new file mode 100644
 +#endif /* __UDX710_VBC_H */
 diff --git a/sound/soc/sprd/udx710-voice.c b/sound/soc/sprd/udx710-voice.c
 new file mode 100644
+index 0000000..2968cd8
 --- /dev/null
 +++ b/sound/soc/sprd/udx710-voice.c
 @@ -0,0 +1,2508 @@

@@ -6,7 +6,7 @@ BOARDNAME:=Spreadtrum UDX710
 SUBTARGETS:=udx710
 FEATURES:=fpu nand rtc squashfs ramdisk usb
 KERNEL_PATCHVER:=7.4
-KERNELNAME:=Image dtbs
+KERNELNAME:=Image
 include $(INCLUDE_DIR)/target.mk
 ifeq ($(CONFIG_SY108_RECOVERY),y)
 LINUX_KCONFIG_LIST += $(PLATFORM_SUBDIR)/config-recovery

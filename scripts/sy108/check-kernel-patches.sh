@@ -3,7 +3,7 @@ set -u
 
 OW="${1:-}"
 if [ -z "$OW" ]; then
-	for d in openwrt .; do
+	for d in immortalwrt openwrt .; do
 		[ -f "$d/target/linux/generic/kernel-7.4" ] && OW="$d" && break
 	done
 fi
@@ -35,13 +35,13 @@ if [ ! -d "$PATCH_DIR" ]; then
 fi
 
 NPATCH=$(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l | tr -d ' ')
-EXPECT_PATCHES=24
+EXPECT_PATCHES=9
 echo "== kernel patch check: $KVER against $NPATCH patches"
 if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
 	echo "::error::expected $EXPECT_PATCHES kernel patches, found $NPATCH"
 	exit 2
 fi
-NEW_PATCHES="0013-sy108-typec-detection.patch 0014-sy108-mcu-raw-frames.patch 0015-drivers-dma-sprd-dma-agcp-defer-poll-sync.patch 0016-sound-soc-sprd-mcdt-dma-start-bit.patch 0017-sound-soc-sprd-add-udx710-minimal-voice.patch 0018-arm64-dts-sprd-enable-udx710-voice.patch 0019-drivers-mailbox-sprd-clear-agdsp-fifo-reset.patch 0020-drivers-soc-sprd-sipc-wwan-expose-all-at-rings.patch 0021-drivers-usb-dwc3-sy108-role-switch.patch 0022-drivers-phy-sprd-orca-usb-allow-runtime-role-switch.patch 0023-drivers-usb-host-xhci-plat-orca-host-mode.patch 0024-net-permit-ieee80211_ptr-even-with-no-CFG80211.patch"
+NEW_PATCHES="0001-soc-sprd-orca-platform-peripherals-and-bindings.patch 0002-mtd-rawnand-sprd-orca.patch 0003-soc-sprd-udx710-sipc-sipa-cellular.patch 0004-soc-sprd-orca-clocks-dvfs-thermal.patch 0005-soc-sprd-sy108-peripherals-and-remoteproc.patch 0006-arm64-sy108-rtc-boot-state.patch 0007-usb-sprd-orca-typec-and-role-switch.patch 0008-sound-soc-sprd-udx710-voice.patch 0009-net-permit-ieee80211_ptr-without-cfg80211.patch"
 for p in $NEW_PATCHES; do
 	[ -f "$PATCH_DIR/$p" ] || { echo "::error::missing kernel patch: $p" >&2; exit 2; }
 done
@@ -120,7 +120,7 @@ check_sym() {
 }
 
 echo "== kernel patch landing check"
-LAND_SYMS="sprd_orca_pins_info sprd_orca_attach_chip SIPA_ETH sprd_orca_clk_ids dwc3_pamu3_claim dwc3_pamu3_ep_owned rx_fifo_bytes udx_boot_policy udx710-sy108 sprd,udx710 sy108_poweroff_notify ap-ahb-bus sc27xx-typec sy108_raw_uevent sprd_dma_poll_timer MCDT_DMA_EN_BIT udx710_voice SPRD_INBOX_RECV_TIMEOUT SIPC_AT_RINGS sy108_set_role dev_attr_sy108_role xhci_plat_is_orca"
+LAND_SYMS="sprd_orca_pins_info sprd_orca_attach_chip SIPA_ETH sprd_orca_clk_ids dwc3_pamu3_claim dwc3_pamu3_ep_owned rx_fifo_bytes udx_boot_policy sy108_poweroff_notify sc27xx-typec sy108_raw_uevent sprd_dma_poll_timer MCDT_DMA_EN_BIT udx710_voice SPRD_INBOX_RECV_TIMEOUT SIPC_AT_RINGS sy108_set_role dev_attr_sy108_role xhci_plat_is_orca"
 land_fail=0
 for sym in $LAND_SYMS; do
 	check_sym "$sym" || land_fail=$((land_fail+1))
@@ -129,13 +129,24 @@ if ! grep -qF 'old = usb->mode == PHY_MODE_USB_HOST ?' "$TREE/drivers/phy/sprd/p
 	echo "::error::kernel patch landing check: missing runtime role rollback in drivers/phy/sprd/phy-sprd-orca-usb.c"
 	land_fail=$((land_fail+1))
 fi
-if [ ! -f "$TREE/arch/arm64/boot/dts/sprd/udx710-sy108.dts" ]; then
-	echo "::error::kernel patch landing check: missing arch/arm64/boot/dts/sprd/udx710-sy108.dts"
-	land_fail=$((land_fail+1))
-fi
+DTS_SRC="$GITHUB_WORKSPACE/scripts/sy108/target/linux/sprd/dts"
+[ -d "$DTS_SRC" ] || DTS_SRC="$(dirname "$OW")/scripts/sy108/target/linux/sprd/dts"
+for f in sc2730.dtsi udx710.dtsi udx710-sy108.dts udx710-sy108.dtsi \
+         udx710-sy108-firmware.dtsi udx710-sy108-pinctrl.dtsi udx710-sy108-recovery.dts; do
+	if [ ! -f "$DTS_SRC/$f" ]; then
+		echo "::error::kernel DTS landing check: missing scripts/sy108/target/linux/sprd/dts/$f"
+		land_fail=$((land_fail+1))
+	fi
+done
+for sym in udx710-sy108 ap-ahb-bus sc27xx-typec; do
+	if ! grep -rqF -- "$sym" "$DTS_SRC" 2>/dev/null; then
+		echo "::error::kernel DTS landing check: missing '$sym' in scripts/sy108/target/linux/sprd/dts"
+		land_fail=$((land_fail+1))
+	fi
+done
 if ! grep -qF 'config CFG80211_HEADERS' "$TREE/net/wireless/Kconfig" 2>/dev/null || \
    ! grep -qF 'IS_ENABLED(CONFIG_CFG80211_HEADERS)' "$TREE/include/linux/netdevice.h" 2>/dev/null; then
-	echo "::error::kernel patch landing check: CFG80211_HEADERS not found (0024-net-permit-ieee80211_ptr-even-with-no-CFG80211.patch)"
+	echo "::error::kernel patch landing check: CFG80211_HEADERS not found (0009-net-permit-ieee80211_ptr-without-cfg80211.patch)"
 	land_fail=$((land_fail+1))
 fi
 if [ "$land_fail" -gt 0 ]; then

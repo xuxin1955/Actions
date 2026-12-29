@@ -61,24 +61,26 @@ jobs:
 
     - name: Clone ImmortalWrt source
       run: |
-        git clone --depth 1 "$REPO_URL" -b "$REPO_BRANCH" openwrt
-        echo "IMM_COMMIT=$(git -C openwrt rev-parse --short HEAD)" >> $GITHUB_ENV
-        git -C openwrt log --oneline -1
+        sudo chmod 777 /mnt
+        git clone --depth 1 "$REPO_URL" -b "$REPO_BRANCH" /mnt/immortalwrt
+        ln -sf /mnt/immortalwrt immortalwrt
+        echo "IMM_COMMIT=$(git -C immortalwrt rev-parse --short HEAD)" >> $GITHUB_ENV
+        git -C immortalwrt log --oneline -1
 
     - name: Load custom DIY_SY108_SH
       run: |
         chmod +x "$DIY_SY108_SH"
-        cd openwrt
+        cd immortalwrt
         $GITHUB_WORKSPACE/$DIY_SY108_SH
 
     - name: Update & Install feeds
-      working-directory: ./openwrt
+      working-directory: ./immortalwrt
       run: |
         ./scripts/feeds update -a
         ./scripts/feeds install -a -f
 
     - name: Download package
-      working-directory: ./openwrt
+      working-directory: ./immortalwrt
       run: |
         cp "$GITHUB_WORKSPACE/config/sy108.config" .config
         make defconfig
@@ -91,7 +93,7 @@ jobs:
     - name: 预检内核补丁兼容性
       run: |
         chmod +x "$GITHUB_WORKSPACE/scripts/sy108/check-kernel-patches.sh"
-        bash "$GITHUB_WORKSPACE/scripts/sy108/check-kernel-patches.sh" "$GITHUB_WORKSPACE/openwrt"
+        bash "$GITHUB_WORKSPACE/scripts/sy108/check-kernel-patches.sh" "$GITHUB_WORKSPACE/immortalwrt"
       shell: bash
 
     - name: SSH 调试有效时间6h! 连接后输入q 输入exit即可退出，自动继续后续编译流程
@@ -100,7 +102,7 @@ jobs:
 
     - name: Compile main firmware
       id: compile_main
-      working-directory: ./openwrt
+      working-directory: ./immortalwrt
       run: |
         cp "$GITHUB_WORKSPACE/config/sy108.config" .config
         make defconfig
@@ -136,11 +138,12 @@ jobs:
 
     - name: Compile recovery firmware
       id: compile_recovery
-      working-directory: ./openwrt
+      working-directory: ./immortalwrt
       run: |
         cp "$GITHUB_WORKSPACE/config/sy108_rec.config" .config
         make defconfig
         cp -f .config "$GITHUB_WORKSPACE/build-config/recovery.config"
+        rm -rf bin/targets/sprd/udx710
         make package/clean
         set +e
         make -j$JOBS
@@ -155,6 +158,7 @@ jobs:
         [ -d "$KDIR" ] || { echo "::error::未找到内核源码目录 $KDIR"; exit 1; }
         RD=$(ls bin/targets/sprd/udx710/*rootfs.cpio.gz 2>/dev/null | head -1)
         [ -n "$RD" ] || { echo "::error::rootfs.cpio.gz 缺失"; exit 1; }
+        [ "$(ls bin/targets/sprd/udx710/*rootfs.cpio.gz 2>/dev/null | wc -l)" -eq 1 ] || { echo "::error::rootfs.cpio.gz 不唯一，拒绝打包"; ls -l bin/targets/sprd/udx710/; exit 1; }
         python3 staging_dir/host/share/sy108-image/tools/image/capsule.py  --image  "$KDIR/arch/arm64/boot/Image"  --dtb    "$KDIR/arch/arm64/boot/dts/sprd/udx710-sy108-recovery.dtb"  --ramdisk "$RD"  --target recovery  --output "$FIRMWARE_DIR/recovery.bin"
         echo "status=success" >> "$GITHUB_OUTPUT"
 
@@ -193,8 +197,6 @@ jobs:
         echo "release_name=SY108 华为5G通讯壳 ImmortalWrt 固件 (UDX710) $TAG" >> $GITHUB_OUTPUT
 
         mkdir -p firmware
-        cp -f "$FIRMWARE_DIR/sysupgrade.bin" firmware/sysupgrade.bin 2>/dev/null || true
-        cp -f "$FIRMWARE_DIR/recovery.bin"  firmware/recovery.bin  2>/dev/null || true
 
         : > release.txt
         MISS=""
@@ -262,11 +264,6 @@ jobs:
         rm -f "$FIRMWARE_DIR"/*.manifest "$FIRMWARE_DIR"/*.json
 
         ls -l firmware
-
-    - name: Free disk for uboot
-      if: always() && !cancelled()
-      run: |
-        rm -rf "$GITHUB_WORKSPACE/openwrt/build_dir" "$GITHUB_WORKSPACE/openwrt/staging_dir" "$GITHUB_WORKSPACE/openwrt/tmp"
 
     - name: Build uboot
       if: always() && !cancelled()

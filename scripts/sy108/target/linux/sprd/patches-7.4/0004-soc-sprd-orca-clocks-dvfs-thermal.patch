@@ -1,5 +1,7 @@
 diff --git a/Documentation/devicetree/bindings/cpufreq/sprd,orca-cpufreq.yaml b/Documentation/devicetree/bindings/cpufreq/sprd,orca-cpufreq.yaml
---- a/Documentation/devicetree/bindings/cpufreq/sprd,orca-cpufreq.yaml
+new file mode 100644
+index 0000000..9b4846b
+--- /dev/null
 +++ b/Documentation/devicetree/bindings/cpufreq/sprd,orca-cpufreq.yaml
 @@ -0,0 +1,41 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
@@ -44,7 +46,9 @@ diff --git a/Documentation/devicetree/bindings/cpufreq/sprd,orca-cpufreq.yaml b/
 +    };
 +...
 diff --git a/Documentation/devicetree/bindings/thermal/sprd,orca-thermal.yaml b/Documentation/devicetree/bindings/thermal/sprd,orca-thermal.yaml
---- a/Documentation/devicetree/bindings/thermal/sprd,orca-thermal.yaml
+new file mode 100644
+index 0000000..04f4789
+--- /dev/null
 +++ b/Documentation/devicetree/bindings/thermal/sprd,orca-thermal.yaml
 @@ -0,0 +1,125 @@
 +# SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
@@ -172,66 +176,11 @@ diff --git a/Documentation/devicetree/bindings/thermal/sprd,orca-thermal.yaml b/
 +        };
 +    };
 +...
-diff --git a/drivers/clk/sprd/composite.c b/drivers/clk/sprd/composite.c
---- a/drivers/clk/sprd/composite.c
-+++ b/drivers/clk/sprd/composite.c
-@@ -30,6 +30,8 @@
- {
- 	struct sprd_comp *cc = hw_to_sprd_comp(hw);
- 
-+	if (cc->mux.read_only)
-+		return -EOPNOTSUPP;
- 	return sprd_div_helper_set_rate(&cc->common, &cc->div,
- 				       rate, parent_rate);
- }
-diff --git a/drivers/clk/sprd/div.c b/drivers/clk/sprd/div.c
---- a/drivers/clk/sprd/div.c
-+++ b/drivers/clk/sprd/div.c
-@@ -24,7 +24,8 @@
- 	unsigned long val;
- 	unsigned int reg;
- 
--	regmap_read(common->regmap, common->reg + div->offset, &reg);
-+	if (regmap_read(common->regmap, common->reg + div->offset, &reg))
-+		return 0;
- 	val = reg >> div->shift;
- 	val &= (1 << div->width) - 1;
- 
-@@ -46,20 +47,17 @@
- 			     unsigned long rate,
- 			     unsigned long parent_rate)
- {
--	unsigned long val;
--	unsigned int reg;
--
--	val = divider_get_val(rate, parent_rate, NULL,
--			      div->width, 0);
--
--	regmap_read(common->regmap, common->reg + div->offset, &reg);
--	reg &= ~GENMASK(div->width + div->shift - 1, div->shift);
--
--	regmap_write(common->regmap, common->reg + div->offset,
--			  reg | (val << div->shift));
--
--	return 0;
-+	int val;
- 
-+	if (!rate || !parent_rate)
-+		return -EINVAL;
-+	val = divider_get_val(rate, parent_rate, NULL, div->width, 0);
-+	if (val < 0)
-+		return val;
-+	return regmap_update_bits(common->regmap, common->reg + div->offset,
-+				  GENMASK(div->width + div->shift - 1,
-+					  div->shift),
-+				  val << div->shift);
- }
- EXPORT_SYMBOL_GPL(sprd_div_helper_set_rate);
- 
 diff --git a/drivers/clk/sprd/Kconfig b/drivers/clk/sprd/Kconfig
+index 2f19c8d..75d0189 100644
 --- a/drivers/clk/sprd/Kconfig
 +++ b/drivers/clk/sprd/Kconfig
-@@ -9,6 +9,15 @@
+@@ -9,6 +9,15 @@ if SPRD_COMMON_CLK
  
  # SoC Drivers
  
@@ -248,19 +197,80 @@ diff --git a/drivers/clk/sprd/Kconfig b/drivers/clk/sprd/Kconfig
  	tristate "Support for the Spreadtrum SC9860 clocks"
  	depends on (ARM64 && ARCH_SPRD) || COMPILE_TEST
 diff --git a/drivers/clk/sprd/Makefile b/drivers/clk/sprd/Makefile
+index f25b2c3..3d2dd97 100644
 --- a/drivers/clk/sprd/Makefile
 +++ b/drivers/clk/sprd/Makefile
-@@ -12,3 +12,6 @@
+@@ -12,3 +12,6 @@ clk-sprd-y	+= pll.o
  obj-$(CONFIG_SPRD_SC9860_CLK)	+= sc9860-clk.o
  obj-$(CONFIG_SPRD_SC9863A_CLK)	+= sc9863a-clk.o
  obj-$(CONFIG_SPRD_UMS512_CLK)	+= ums512-clk.o
 +
 +obj-$(CONFIG_SPRD_ORCA_CLK)	+= sprd-orca-clk.o
 +sprd-orca-clk-y := orca-clk.o
+diff --git a/drivers/clk/sprd/composite.c b/drivers/clk/sprd/composite.c
+index ad6b638..eba73b9 100644
+--- a/drivers/clk/sprd/composite.c
++++ b/drivers/clk/sprd/composite.c
+@@ -30,6 +30,8 @@ static int sprd_comp_set_rate(struct clk_hw *hw, unsigned long rate,
+ {
+ 	struct sprd_comp *cc = hw_to_sprd_comp(hw);
+ 
++	if (cc->mux.read_only)
++		return -EOPNOTSUPP;
+ 	return sprd_div_helper_set_rate(&cc->common, &cc->div,
+ 				       rate, parent_rate);
+ }
+diff --git a/drivers/clk/sprd/div.c b/drivers/clk/sprd/div.c
+index cd57163..f993fc9 100644
+--- a/drivers/clk/sprd/div.c
++++ b/drivers/clk/sprd/div.c
+@@ -24,7 +24,8 @@ unsigned long sprd_div_helper_recalc_rate(struct sprd_clk_common *common,
+ 	unsigned long val;
+ 	unsigned int reg;
+ 
+-	regmap_read(common->regmap, common->reg + div->offset, &reg);
++	if (regmap_read(common->regmap, common->reg + div->offset, &reg))
++		return 0;
+ 	val = reg >> div->shift;
+ 	val &= (1 << div->width) - 1;
+ 
+@@ -46,20 +47,17 @@ int sprd_div_helper_set_rate(const struct sprd_clk_common *common,
+ 			     unsigned long rate,
+ 			     unsigned long parent_rate)
+ {
+-	unsigned long val;
+-	unsigned int reg;
+-
+-	val = divider_get_val(rate, parent_rate, NULL,
+-			      div->width, 0);
+-
+-	regmap_read(common->regmap, common->reg + div->offset, &reg);
+-	reg &= ~GENMASK(div->width + div->shift - 1, div->shift);
+-
+-	regmap_write(common->regmap, common->reg + div->offset,
+-			  reg | (val << div->shift));
+-
+-	return 0;
+-
++	int val;
++
++	if (!rate || !parent_rate)
++		return -EINVAL;
++	val = divider_get_val(rate, parent_rate, NULL, div->width, 0);
++	if (val < 0)
++		return val;
++	return regmap_update_bits(common->regmap, common->reg + div->offset,
++				  GENMASK(div->width + div->shift - 1,
++					  div->shift),
++				  val << div->shift);
+ }
+ EXPORT_SYMBOL_GPL(sprd_div_helper_set_rate);
+ 
 diff --git a/drivers/clk/sprd/mux.c b/drivers/clk/sprd/mux.c
+index 624041b..57b59f5 100644
 --- a/drivers/clk/sprd/mux.c
 +++ b/drivers/clk/sprd/mux.c
-@@ -19,12 +19,14 @@
+@@ -19,12 +19,14 @@ u8 sprd_mux_helper_get_parent(const struct sprd_clk_common *common,
  	int num_parents;
  	int i;
  
@@ -277,13 +287,12 @@ diff --git a/drivers/clk/sprd/mux.c b/drivers/clk/sprd/mux.c
  
  	num_parents = clk_hw_get_num_parents(&common->hw);
  
-@@ -47,17 +49,19 @@
+@@ -47,17 +49,19 @@ int sprd_mux_helper_set_parent(const struct sprd_clk_common *common,
  			       const struct sprd_mux_ssel *mux,
  			       u8 index)
  {
 -	unsigned int reg;
-+	unsigned int select;
- 
+-
 -	if (mux->table)
 -		index = mux->table[index];
 -
@@ -293,6 +302,8 @@ diff --git a/drivers/clk/sprd/mux.c b/drivers/clk/sprd/mux.c
 -			  reg | (index << mux->shift));
 -
 -	return 0;
++	unsigned int select;
++
 +	if (mux->read_only)
 +		return -EOPNOTSUPP;
 +	if (index >= clk_hw_get_num_parents(&common->hw))
@@ -308,6 +319,7 @@ diff --git a/drivers/clk/sprd/mux.c b/drivers/clk/sprd/mux.c
  EXPORT_SYMBOL_GPL(sprd_mux_helper_set_parent);
  
 diff --git a/drivers/clk/sprd/mux.h b/drivers/clk/sprd/mux.h
+index f3cc31d..cd48313 100644
 --- a/drivers/clk/sprd/mux.h
 +++ b/drivers/clk/sprd/mux.h
 @@ -14,6 +14,7 @@
@@ -318,7 +330,7 @@ diff --git a/drivers/clk/sprd/mux.h b/drivers/clk/sprd/mux.h
   * @table: For some mux clocks, not all sources are used on some special
   *	   chips, this matches the value of mux clock's register and the
   *	   sources which are used for this mux clock
-@@ -22,6 +23,7 @@
+@@ -22,6 +23,7 @@ struct sprd_mux_ssel {
  	u8		shift;
  	u8		width;
  	const u8	*table;
@@ -326,7 +338,7 @@ diff --git a/drivers/clk/sprd/mux.h b/drivers/clk/sprd/mux.h
  };
  
  struct sprd_mux {
-@@ -70,6 +72,16 @@
+@@ -70,6 +72,16 @@ struct sprd_mux {
  	SPRD_MUX_CLK_DATA_TABLE(_struct, _name, _parents, NULL,		\
  				_reg, _shift, _width, _flags)
  
@@ -344,7 +356,9 @@ diff --git a/drivers/clk/sprd/mux.h b/drivers/clk/sprd/mux.h
  {
  	struct sprd_clk_common *common = hw_to_sprd_clk_common(hw);
 diff --git a/drivers/clk/sprd/orca-clk.c b/drivers/clk/sprd/orca-clk.c
---- a/drivers/clk/sprd/orca-clk.c
+new file mode 100644
+index 0000000..4e835c4
+--- /dev/null
 +++ b/drivers/clk/sprd/orca-clk.c
 @@ -0,0 +1,1364 @@
 +// SPDX-License-Identifier: GPL-2.0
@@ -1712,6 +1726,7 @@ diff --git a/drivers/clk/sprd/orca-clk.c b/drivers/clk/sprd/orca-clk.c
 +MODULE_LICENSE("GPL");
 +MODULE_ALIAS("platform:orca-clk");
 diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
+index e13d5e6..f311401 100644
 --- a/drivers/clk/sprd/pll.c
 +++ b/drivers/clk/sprd/pll.c
 @@ -35,63 +35,64 @@
@@ -1812,7 +1827,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  	return i == num ? num - 1 : i;
  }
  
-@@ -108,10 +109,17 @@
+@@ -108,10 +109,17 @@ static unsigned long _sprd_pll_recalc_rate(const struct sprd_pll *pll,
  	if (!cfg)
  		return parent_rate;
  
@@ -1833,7 +1848,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  
  	if (pinternal(pll, cfg, PLL_PREDIV))
  		refin = refin * 2;
-@@ -122,7 +130,10 @@
+@@ -122,7 +130,10 @@ static unsigned long _sprd_pll_recalc_rate(const struct sprd_pll *pll,
  		refin = refin / 2;
  
  	if (!pinternal(pll, cfg, PLL_DIV_S)) {
@@ -1845,7 +1860,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  	} else {
  		nint = pinternal_val(pll, cfg, PLL_NINT);
  		if (pinternal(pll, cfg, PLL_SDM_EN))
-@@ -141,9 +152,6 @@
+@@ -141,9 +152,6 @@ static unsigned long _sprd_pll_recalc_rate(const struct sprd_pll *pll,
  	return rate;
  }
  
@@ -1855,7 +1870,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  static int _sprd_pll_set_rate(const struct sprd_pll *pll,
  			      unsigned long rate,
  			      unsigned long parent_rate)
-@@ -152,25 +160,36 @@
+@@ -152,25 +160,36 @@ static int _sprd_pll_set_rate(const struct sprd_pll *pll,
  	int ret = 0;
  	u32 mask, shift, width, ibias_val, index;
  	u32 regs_num = pll->regs_num, i = 0;
@@ -1898,7 +1913,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  	if (width && ((pll->fflag == 1 && fvco <= pll->fvco) ||
  		      (pll->fflag == 0 && fvco > pll->fvco)))
  		cfg[index].val |= mask;
-@@ -178,52 +197,130 @@
+@@ -178,52 +197,130 @@ static int _sprd_pll_set_rate(const struct sprd_pll *pll,
  	if (width && fvco <= pll->fvco)
  		fvco = fvco * 2;
  
@@ -2063,6 +2078,7 @@ diff --git a/drivers/clk/sprd/pll.c b/drivers/clk/sprd/pll.c
  	return ret;
  }
 diff --git a/drivers/clk/sprd/pll.h b/drivers/clk/sprd/pll.h
+index 6558f50..023dc85 100644
 --- a/drivers/clk/sprd/pll.h
 +++ b/drivers/clk/sprd/pll.h
 @@ -10,6 +10,20 @@
@@ -2086,7 +2102,7 @@ diff --git a/drivers/clk/sprd/pll.h b/drivers/clk/sprd/pll.h
  struct reg_cfg {
  	u32 val;
  	u32 msk;
-@@ -51,6 +65,8 @@
+@@ -51,6 +65,8 @@ enum {
  struct sprd_pll {
  	u32 regs_num;
  	const u64 *itable;
@@ -2095,7 +2111,7 @@ diff --git a/drivers/clk/sprd/pll.h b/drivers/clk/sprd/pll.h
  	const struct clk_bit_field *factors;
  	u16 udelay;
  	u16 k1;
-@@ -115,6 +131,41 @@
+@@ -115,6 +131,41 @@ struct sprd_pll {
  			    _itable, _factors, _udelay, _k1, _k2,	\
  			    _fflag, _fvco, CLK_HW_INIT_HW)
  
@@ -2138,9 +2154,10 @@ diff --git a/drivers/clk/sprd/pll.h b/drivers/clk/sprd/pll.h
  {
  	struct sprd_clk_common *common = hw_to_sprd_clk_common(hw);
 diff --git a/drivers/cpufreq/Kconfig.arm b/drivers/cpufreq/Kconfig.arm
+index a441668..d83237b 100644
 --- a/drivers/cpufreq/Kconfig.arm
 +++ b/drivers/cpufreq/Kconfig.arm
-@@ -273,3 +273,13 @@
+@@ -273,3 +273,13 @@ config ARM_PXA2xx_CPUFREQ
  	  This add the CPUFreq driver support for Intel PXA2xx SOCs.
  
  	  If in doubt, say N.
@@ -2155,15 +2172,18 @@ diff --git a/drivers/cpufreq/Kconfig.arm b/drivers/cpufreq/Kconfig.arm
 +	  secure SIP DVFS service for OPP discovery and index-based
 +	  clock/voltage transitions.
 diff --git a/drivers/cpufreq/Makefile b/drivers/cpufreq/Makefile
+index 6c7a39b..0288452 100644
 --- a/drivers/cpufreq/Makefile
 +++ b/drivers/cpufreq/Makefile
-@@ -104,3 +104,4 @@
+@@ -104,3 +104,4 @@ obj-$(CONFIG_LOONGSON3_CPUFREQ)		+= loongson3_cpufreq.o
  obj-$(CONFIG_SH_CPU_FREQ)		+= sh-cpufreq.o
  obj-$(CONFIG_SPARC_US2E_CPUFREQ)	+= sparc-us2e-cpufreq.o
  obj-$(CONFIG_SPARC_US3_CPUFREQ)		+= sparc-us3-cpufreq.o
 +obj-$(CONFIG_ARM_SPRD_ORCA_SIP_CPUFREQ) += sprd-orca-sip-cpufreq.o
 diff --git a/drivers/cpufreq/sprd-orca-sip-cpufreq.c b/drivers/cpufreq/sprd-orca-sip-cpufreq.c
---- a/drivers/cpufreq/sprd-orca-sip-cpufreq.c
+new file mode 100644
+index 0000000..0718045
+--- /dev/null
 +++ b/drivers/cpufreq/sprd-orca-sip-cpufreq.c
 @@ -0,0 +1,356 @@
 +// SPDX-License-Identifier: GPL-2.0-only
@@ -2523,9 +2543,10 @@ diff --git a/drivers/cpufreq/sprd-orca-sip-cpufreq.c b/drivers/cpufreq/sprd-orca
 +MODULE_DESCRIPTION("Orca firmware-backed CPU frequency scaling");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/devfreq/Kconfig b/drivers/devfreq/Kconfig
+index c999c4a..4dd8e82 100644
 --- a/drivers/devfreq/Kconfig
 +++ b/drivers/devfreq/Kconfig
-@@ -75,6 +75,19 @@
+@@ -75,6 +75,19 @@ config DEVFREQ_GOV_PASSIVE
  
  comment "DEVFREQ Drivers"
  
@@ -2546,9 +2567,10 @@ diff --git a/drivers/devfreq/Kconfig b/drivers/devfreq/Kconfig
  	tristate "ARM Exynos Generic Memory Bus DEVFREQ Driver"
  	depends on ARCH_EXYNOS || COMPILE_TEST
 diff --git a/drivers/devfreq/Makefile b/drivers/devfreq/Makefile
+index 404179d..7a16076 100644
 --- a/drivers/devfreq/Makefile
 +++ b/drivers/devfreq/Makefile
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,7 @@ obj-$(CONFIG_DEVFREQ_GOV_USERSPACE)	+= governor_userspace.o
  obj-$(CONFIG_DEVFREQ_GOV_PASSIVE)	+= governor_passive.o
  
  # DEVFREQ Drivers
@@ -2557,9 +2579,10 @@ diff --git a/drivers/devfreq/Makefile b/drivers/devfreq/Makefile
  obj-$(CONFIG_ARM_HISI_UNCORE_DEVFREQ)	+= hisi_uncore_freq.o
  obj-$(CONFIG_ARM_IMX_BUS_DEVFREQ)	+= imx-bus.o
 diff --git a/drivers/iio/adc/Kconfig b/drivers/iio/adc/Kconfig
+index a802d8e..476822a 100644
 --- a/drivers/iio/adc/Kconfig
 +++ b/drivers/iio/adc/Kconfig
-@@ -2152,4 +2152,11 @@
+@@ -2152,4 +2152,11 @@ config XILINX_AMS
  	  The driver can also be built as a module. If so, the module will be called
  	  xilinx-ams.
  
@@ -2572,17 +2595,19 @@ diff --git a/drivers/iio/adc/Kconfig b/drivers/iio/adc/Kconfig
 +
  endmenu
 diff --git a/drivers/iio/adc/Makefile b/drivers/iio/adc/Makefile
+index 9e82c21..c173fad 100644
 --- a/drivers/iio/adc/Makefile
 +++ b/drivers/iio/adc/Makefile
-@@ -183,3 +183,4 @@
+@@ -183,3 +183,4 @@ obj-$(CONFIG_VIPERBOARD_ADC) += viperboard_adc.o
  obj-$(CONFIG_XILINX_AMS) += xilinx-ams.o
  xilinx-xadc-y := xilinx-xadc-core.o xilinx-xadc-events.o
  obj-$(CONFIG_XILINX_XADC) += xilinx-xadc.o
 +obj-$(CONFIG_SY108_MCU) += sy108-mcu.o
 diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
+index 810eecc..d28983d 100644
 --- a/drivers/thermal/Kconfig
 +++ b/drivers/thermal/Kconfig
-@@ -530,4 +530,13 @@
+@@ -530,4 +530,13 @@ config LOONGSON2_THERMAL
  	  is higher than the high temperature threshold or lower than the low
  	  temperature threshold, the interrupt will occur.
  
@@ -2597,16 +2622,19 @@ diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
 +	  Spreadtrum Orca (UDX710) using maximum/mean aggregation across
 +	  constituent thermal zones.
 diff --git a/drivers/thermal/Makefile b/drivers/thermal/Makefile
+index 3b24919..7de02f6 100644
 --- a/drivers/thermal/Makefile
 +++ b/drivers/thermal/Makefile
-@@ -70,3 +70,5 @@
+@@ -70,3 +70,5 @@ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
  obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
  obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
  obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
 +
 +obj-$(CONFIG_SPRD_ORCA_AGGREGATE_THERMAL) += sprd_orca_aggregate.o
 diff --git a/drivers/thermal/sprd_orca_aggregate.c b/drivers/thermal/sprd_orca_aggregate.c
---- a/drivers/thermal/sprd_orca_aggregate.c
+new file mode 100644
+index 0000000..2181be0
+--- /dev/null
 +++ b/drivers/thermal/sprd_orca_aggregate.c
 @@ -0,0 +1,228 @@
 +// SPDX-License-Identifier: GPL-2.0-only
@@ -2838,7 +2866,9 @@ diff --git a/drivers/thermal/sprd_orca_aggregate.c b/drivers/thermal/sprd_orca_a
 +MODULE_DESCRIPTION("Orca cluster and SoC aggregate temperatures");
 +MODULE_LICENSE("GPL");
 diff --git a/include/dt-bindings/clock/sprd,orca-clk.h b/include/dt-bindings/clock/sprd,orca-clk.h
---- a/include/dt-bindings/clock/sprd,orca-clk.h
+new file mode 100644
+index 0000000..eb5f9e1
+--- /dev/null
 +++ b/include/dt-bindings/clock/sprd,orca-clk.h
 @@ -0,0 +1,310 @@
 +/* SPDX-License-Identifier: (GPL-2.0-or-later OR MIT) */

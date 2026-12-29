@@ -18,7 +18,8 @@ endef
 define Device/sy108
   DEVICE_MODEL := SY108
   DEVICE_VARIANT := UDX710
-  DEVICE_DTS := sprd/udx710-sy108
+  DEVICE_DTS_DIR := ../dts
+  DEVICE_DTS := udx710-sy108
   SUPPORTED_DEVICES := sprd,sy108
   KERNEL := kernel-bin | sy108-capsule
   KERNEL_INITRAMFS := kernel-bin
@@ -29,7 +30,7 @@ define Device/sy108
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
   DEVICE_PACKAGES := udx-usb udx-runtime udx-upgrade
   ifeq ($(CONFIG_SY108_RECOVERY),y)
-    DEVICE_DTS := sprd/udx710-sy108-recovery
+    DEVICE_DTS := udx710-sy108-recovery
     KERNEL := kernel-bin
     IMAGES :=
   endif

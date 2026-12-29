@@ -1,7 +1,21 @@
+diff --git a/drivers/mfd/sprd-sc27xx-spi.c b/drivers/mfd/sprd-sc27xx-spi.c
+index d80eeff..42008e3 100644
+--- a/drivers/mfd/sprd-sc27xx-spi.c
++++ b/drivers/mfd/sprd-sc27xx-spi.c
+@@ -65,6 +65,8 @@ static const struct mfd_cell sc2730_devices[] = {
+ 	MFD_CELL_OF("sc2730-poweroff", NULL, NULL, 0, 0,
+ 		    "sprd,sc2730-poweroff"),
+ 	MFD_CELL_OF("sc2730-rtc", NULL, NULL, 0, 0, "sprd,sc2730-rtc"),
++	MFD_CELL_OF("sc2730-typec", NULL, NULL, 0, 0,
++		    "sprd,sc2730-typec"),
+ 	MFD_CELL_OF("sc2730-wdt", NULL, NULL, 0, 0, "sprd,sc2730-wdt"),
+ 	MFD_CELL_OF("sc2730-vibrator", NULL, NULL, 0, 0,
+ 		    "sprd,sc2730-vibrator"),
 diff --git a/drivers/phy/Kconfig b/drivers/phy/Kconfig
+index d151c05..a3df75a 100644
 --- a/drivers/phy/Kconfig
 +++ b/drivers/phy/Kconfig
-@@ -205,4 +205,6 @@
+@@ -205,4 +205,6 @@ source "drivers/phy/tegra/Kconfig"
  source "drivers/phy/ti/Kconfig"
  source "drivers/phy/xilinx/Kconfig"
  
@@ -9,16 +23,19 @@ diff --git a/drivers/phy/Kconfig b/drivers/phy/Kconfig
 +
  endmenu
 diff --git a/drivers/phy/Makefile b/drivers/phy/Makefile
+index c6dd020..d1a5542 100644
 --- a/drivers/phy/Makefile
 +++ b/drivers/phy/Makefile
-@@ -55,3 +55,5 @@
+@@ -55,3 +55,5 @@ obj-$(CONFIG_GENERIC_PHY)		+= allwinner/	\
  					   tegra/	\
  					   ti/		\
  					   xilinx/
 +
 +obj-y += sprd/
 diff --git a/drivers/phy/sprd/Kconfig b/drivers/phy/sprd/Kconfig
---- a/drivers/phy/sprd/Kconfig
+new file mode 100644
+index 0000000..4a62db9
+--- /dev/null
 +++ b/drivers/phy/sprd/Kconfig
 @@ -0,0 +1,10 @@
 +# SPDX-License-Identifier: GPL-2.0-only
@@ -32,15 +49,92 @@ diff --git a/drivers/phy/sprd/Kconfig b/drivers/phy/sprd/Kconfig
 +	  Enable the USB2/USB3 analog PHY driver for Spreadtrum Orca (UDX710)
 +	  USB0 and USB1 controllers.
 diff --git a/drivers/phy/sprd/Makefile b/drivers/phy/sprd/Makefile
---- a/drivers/phy/sprd/Makefile
+new file mode 100644
+index 0000000..68dceb0
+--- /dev/null
 +++ b/drivers/phy/sprd/Makefile
 @@ -0,0 +1,2 @@
 +# SPDX-License-Identifier: GPL-2.0-only
 +obj-$(CONFIG_PHY_SPRD_ORCA_USB) += phy-sprd-orca-usb.o
+diff --git a/drivers/phy/sprd/phy-sprd-orca-usb-regs.h b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
+new file mode 100644
+index 0000000..276bec1
+--- /dev/null
++++ b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
+@@ -0,0 +1,67 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Exact subset of Spreadtrum Orca register definitions, Copyright 2018. */
++#ifndef _SPRD_ORCA_USB_REGS_H
++#define _SPRD_ORCA_USB_REGS_H
++
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DATABUS16_8 0x10000000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DMPULLDOWN 0x8
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DPPULLDOWN 0x10
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_ISO_SW_EN 0x1
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_PS_PD_L 0x8
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_PS_PD_S 0x10
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_RESERVED 0xffff
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TFREGRES 0x1f800000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TUNEHSAMP 0x60000000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_VBUSVLDEXT 0x10000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DATABUS16_8 0x10000000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DMPULLDOWN 0x8
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DPPULLDOWN 0x10
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_ISO_SW_EN 0x1
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_PS_PD_L 0x8
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_PS_PD_S 0x10
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_RESERVED 0xffff
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TFREGRES 0x1f800000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TUNEHSAMP 0x60000000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_VBUSVLDEXT 0x10000
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_ISO_SW_EN 0x2
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_PS_PD_L 0x4
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_PS_PD_S 0x8
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_ISO_SW_EN 0x2
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_PS_PD_L 0x4
++#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_PS_PD_S 0x8
++#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_0_USB20_DMPULLDOWN 0x2
++#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_0_USB20_DPPULLDOWN 0x4
++#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_1_USB20_DMPULLDOWN 0x2
++#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_1_USB20_DPPULLDOWN 0x4
++#define MASK_AON_APB_RF_OTG_VBUS_VALID_PHYREG 0x1000000
++#define MASK_AON_APB_RF_USB2_PHY_IDDIG 0x8
++#define MASK_AP_AHB_RF_OTG_VBUS_VALID_PHYREG0 0x4000
++#define MASK_AP_AHB_RF_OTG_VBUS_VALID_PHYREG_SEL0 0x2000
++#define MASK_AP_AHB_RF_PIPE3_POWERPRESENT0 0x10000
++#define MASK_AP_AHB_RF_PME_EN0 0x10
++#define MASK_AP_AHB_RF_UTMISRP_BVALID_REG0 0x8000
++#define MASK_AP_IPA_AHB_RF_OTG_VBUS_VALID_PHYREG1 0x4000
++#define MASK_AP_IPA_AHB_RF_OTG_VBUS_VALID_PHYREG_SEL1 0x2000
++#define MASK_AP_IPA_AHB_RF_PIPE3_POWERPRESENT1 0x10000
++#define MASK_AP_IPA_AHB_RF_PME_EN1 0x10
++#define MASK_AP_IPA_AHB_RF_UTMISRP_BVALID_REG1 0x8000
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_REG_SEL_CFG_0 0x0038
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_BATTER_PLL 0x0020
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_ISO_SW 0x0034
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TRIMMING 0x0028
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_UTMI_CTL1 0x001c
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_UTMI_CTL2 0x0024
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_REG_SEL_CFG_0 0x005c
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_BATTER_PLL 0x0044
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_ISO_SW 0x0058
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TRIMMING 0x004c
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_UTMI_CTL1 0x0040
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_UTMI_CTL2 0x0048
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_ANA_USB30_CTRL1 0x0004
++#define REG_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_ANA_USB30_CTRL1 0x0010
++#define REG_AON_APB_RF_OTG_PHY_CTRL 0x0514
++#define REG_AON_APB_RF_OTG_PHY_TEST 0x0510
++#define REG_AP_AHB_RF_USB0_CTRL 0x0020
++#define REG_AP_IPA_AHB_RF_USB1_CTRL 0x000c
++
++#endif
 diff --git a/drivers/phy/sprd/phy-sprd-orca-usb.c b/drivers/phy/sprd/phy-sprd-orca-usb.c
---- a/drivers/phy/sprd/phy-sprd-orca-usb.c
+new file mode 100644
+index 0000000..78f5cd1
+--- /dev/null
 +++ b/drivers/phy/sprd/phy-sprd-orca-usb.c
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,570 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Orca USB PHY AP-side register sequences, adapted to the generic PHY API.
@@ -465,16 +559,28 @@ diff --git a/drivers/phy/sprd/phy-sprd-orca-usb.c b/drivers/phy/sprd/phy-sprd-or
 +static int orca_usb_set_mode(struct phy *phy, enum phy_mode mode, int submode)
 +{
 +	struct orca_usb *usb = phy_get_drvdata(phy);
-+	int ret;
-+	/* No OTG role changes after a controller has acquired its fixed mode. */
++	const struct orca_usb_step *old;
++	unsigned int old_count;
++	int ret, i;
++
 +	if (mode != PHY_MODE_USB_DEVICE && mode != PHY_MODE_USB_HOST)
 +		return -EOPNOTSUPP;
 +	mutex_lock(&orca_usb_shared_lock);
-+	if (!usb->active)
++	if (!usb->active) {
 +		ret = -EIO;
-+	else if (usb->mode_set)
-+		ret = usb->mode == mode ? 0 : -EBUSY;
-+	else {
++	} else if (usb->mode_set && usb->mode == mode) {
++		ret = 0;
++	} else {
++		if (usb->mode_set) {
++			old = usb->mode == PHY_MODE_USB_HOST ?
++				usb->data->host : usb->data->device;
++			old_count = usb->mode == PHY_MODE_USB_HOST ?
++				usb->data->num_host : usb->data->num_device;
++			for (i = old_count - 1; i >= 0; i--)
++				regmap_update_bits(usb->map[old[i].bank],
++						   old[i].reg, old[i].mask,
++						   usb->mode_original[i]);
++		}
 +		ret = orca_usb_apply(
 +			usb,
 +			mode == PHY_MODE_USB_HOST ? usb->data->host :
@@ -599,81 +705,11 @@ diff --git a/drivers/phy/sprd/phy-sprd-orca-usb.c b/drivers/phy/sprd/phy-sprd-or
 +MODULE_DESCRIPTION("Orca AP USB PHY");
 +MODULE_AUTHOR("Jiayong Yang <jiayong.yang@unisoc.com>");
 +MODULE_LICENSE("GPL");
-diff --git a/drivers/phy/sprd/phy-sprd-orca-usb-regs.h b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
---- a/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
-+++ b/drivers/phy/sprd/phy-sprd-orca-usb-regs.h
-@@ -0,0 +1,67 @@
-+/* SPDX-License-Identifier: GPL-2.0-only */
-+/* Exact subset of Spreadtrum Orca register definitions, Copyright 2018. */
-+#ifndef _SPRD_ORCA_USB_REGS_H
-+#define _SPRD_ORCA_USB_REGS_H
-+
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DATABUS16_8 0x10000000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DMPULLDOWN 0x8
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_DPPULLDOWN 0x10
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_ISO_SW_EN 0x1
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_PS_PD_L 0x8
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_PS_PD_S 0x10
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_RESERVED 0xffff
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TFREGRES 0x1f800000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TUNEHSAMP 0x60000000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_VBUSVLDEXT 0x10000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DATABUS16_8 0x10000000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DMPULLDOWN 0x8
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_DPPULLDOWN 0x10
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_ISO_SW_EN 0x1
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_PS_PD_L 0x8
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_PS_PD_S 0x10
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_RESERVED 0xffff
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TFREGRES 0x1f800000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TUNEHSAMP 0x60000000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_VBUSVLDEXT 0x10000
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_ISO_SW_EN 0x2
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_PS_PD_L 0x4
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_USB30_PS_PD_S 0x8
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_ISO_SW_EN 0x2
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_PS_PD_L 0x4
-+#define MASK_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_USB30_PS_PD_S 0x8
-+#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_0_USB20_DMPULLDOWN 0x2
-+#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_0_USB20_DPPULLDOWN 0x4
-+#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_1_USB20_DMPULLDOWN 0x2
-+#define MASK_ANLG_PHY_G4_RF_DBG_SEL_ANALOG_USB20_1_USB20_DPPULLDOWN 0x4
-+#define MASK_AON_APB_RF_OTG_VBUS_VALID_PHYREG 0x1000000
-+#define MASK_AON_APB_RF_USB2_PHY_IDDIG 0x8
-+#define MASK_AP_AHB_RF_OTG_VBUS_VALID_PHYREG0 0x4000
-+#define MASK_AP_AHB_RF_OTG_VBUS_VALID_PHYREG_SEL0 0x2000
-+#define MASK_AP_AHB_RF_PIPE3_POWERPRESENT0 0x10000
-+#define MASK_AP_AHB_RF_PME_EN0 0x10
-+#define MASK_AP_AHB_RF_UTMISRP_BVALID_REG0 0x8000
-+#define MASK_AP_IPA_AHB_RF_OTG_VBUS_VALID_PHYREG1 0x4000
-+#define MASK_AP_IPA_AHB_RF_OTG_VBUS_VALID_PHYREG_SEL1 0x2000
-+#define MASK_AP_IPA_AHB_RF_PIPE3_POWERPRESENT1 0x10000
-+#define MASK_AP_IPA_AHB_RF_PME_EN1 0x10
-+#define MASK_AP_IPA_AHB_RF_UTMISRP_BVALID_REG1 0x8000
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_REG_SEL_CFG_0 0x0038
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_BATTER_PLL 0x0020
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_ISO_SW 0x0034
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_TRIMMING 0x0028
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_UTMI_CTL1 0x001c
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_0_USB20_UTMI_CTL2 0x0024
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_REG_SEL_CFG_0 0x005c
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_BATTER_PLL 0x0044
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_ISO_SW 0x0058
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_TRIMMING 0x004c
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_UTMI_CTL1 0x0040
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB20_1_USB20_UTMI_CTL2 0x0048
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_0_ANA_USB30_CTRL1 0x0004
-+#define REG_ANLG_PHY_G4_RF_ANALOG_USB3_TYPEC_1_ANA_USB30_CTRL1 0x0010
-+#define REG_AON_APB_RF_OTG_PHY_CTRL 0x0514
-+#define REG_AON_APB_RF_OTG_PHY_TEST 0x0510
-+#define REG_AP_AHB_RF_USB0_CTRL 0x0020
-+#define REG_AP_IPA_AHB_RF_USB1_CTRL 0x000c
-+
-+#endif
 diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
+index eda9c69..facdacc 100644
 --- a/drivers/reset/Kconfig
 +++ b/drivers/reset/Kconfig
-@@ -458,3 +458,10 @@
+@@ -458,3 +458,10 @@ source "drivers/reset/sti/Kconfig"
  source "drivers/reset/tegra/Kconfig"
  
  endif
@@ -685,16 +721,19 @@ diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
 +	help
 +	  Pulse the USB0 and USB1/PAM reset groups on Spreadtrum Orca (UDX710).
 diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
+index 489fafd..d7dfee9 100644
 --- a/drivers/reset/Makefile
 +++ b/drivers/reset/Makefile
-@@ -55,3 +55,5 @@
+@@ -55,3 +55,5 @@ obj-$(CONFIG_RESET_UNIPHIER) += reset-uniphier.o
  obj-$(CONFIG_RESET_UNIPHIER_GLUE) += reset-uniphier-glue.o
  obj-$(CONFIG_RESET_ZYNQ) += reset-zynq.o
  obj-$(CONFIG_RESET_ZYNQMP) += reset-zynqmp.o
 +
 +obj-$(CONFIG_RESET_SPRD_ORCA_USB) += reset-sprd-orca-usb.o
 diff --git a/drivers/reset/reset-sprd-orca-usb.c b/drivers/reset/reset-sprd-orca-usb.c
---- a/drivers/reset/reset-sprd-orca-usb.c
+new file mode 100644
+index 0000000..50f9850
+--- /dev/null
 +++ b/drivers/reset/reset-sprd-orca-usb.c
 @@ -0,0 +1,89 @@
 +// SPDX-License-Identifier: GPL-2.0-only
@@ -787,6 +826,7 @@ diff --git a/drivers/reset/reset-sprd-orca-usb.c b/drivers/reset/reset-sprd-orca
 +MODULE_LICENSE("GPL");
 +MODULE_DESCRIPTION("Orca USB reset groups and independent PAM reset");
 diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index f4aa6a0..8774192 100644
 --- a/drivers/usb/dwc3/core.c
 +++ b/drivers/usb/dwc3/core.c
 @@ -32,6 +32,7 @@
@@ -797,7 +837,72 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  #include <linux/usb/gadget.h>
  #include <linux/usb/of.h>
  #include <linux/usb/otg.h>
-@@ -514,7 +515,18 @@
+@@ -301,6 +302,64 @@ void dwc3_set_mode(struct dwc3 *dwc, u32 mode)
+ 	queue_work(system_freezable_wq, &dwc->drd_work);
+ }
+ 
++static ssize_t sy108_role_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct dwc3 *dwc = dev_get_drvdata(dev);
++
++	if (!dwc)
++		return 0;
++
++	switch (dwc->sy108_role) {
++	case 1:
++		return sysfs_emit(buf, "host\n");
++	case 2:
++		return sysfs_emit(buf, "device\n");
++	default:
++		return sysfs_emit(buf, "unknown\n");
++	}
++}
++
++static void sy108_set_role(struct dwc3 *dwc, int role)
++{
++	u32 prtcap = (role == 1) ? DWC3_GCTL_PRTCAP_HOST :
++				   DWC3_GCTL_PRTCAP_DEVICE;
++	unsigned long flags;
++
++	mutex_lock(&dwc->sy108_role_lock);
++	dwc->sy108_role = role;
++	spin_lock_irqsave(&dwc->lock, flags);
++	dwc->desired_dr_role = prtcap;
++	spin_unlock_irqrestore(&dwc->lock, flags);
++	queue_work(system_freezable_wq, &dwc->drd_work);
++	mutex_unlock(&dwc->sy108_role_lock);
++}
++
++static ssize_t sy108_role_store(struct device *dev,
++				struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct dwc3 *dwc = dev_get_drvdata(dev);
++	int role;
++
++	if (!dwc || !dwc->dev)
++		return -ENOENT;
++
++	if (!strncmp(buf, "host", 4))
++		role = 1;
++	else if (!strncmp(buf, "device", 6))
++		role = 2;
++	else
++		return -EINVAL;
++
++	dev_info(dwc->dev, "SY108: switch role -> %s\n",
++		 role == 1 ? "host" : "device");
++	sy108_set_role(dwc, role);
++
++	return count;
++}
++static DEVICE_ATTR_RW(sy108_role);
++
+ u32 dwc3_core_fifo_space(struct dwc3_ep *dep, u8 type)
+ {
+ 	struct dwc3		*dwc = dep->dwc;
+@@ -514,7 +573,18 @@ static struct dwc3_event_buffer *dwc3_alloc_one_event_buffer(struct dwc3 *dwc,
  static void dwc3_free_event_buffers(struct dwc3 *dwc)
  {
  	struct dwc3_event_buffer	*evt;
@@ -816,7 +921,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  	evt = dwc->ev_buf;
  	if (evt)
  		dwc3_free_one_event_buffer(dwc, evt);
-@@ -531,7 +543,8 @@
+@@ -531,7 +601,8 @@ static void dwc3_free_event_buffers(struct dwc3 *dwc)
  static int dwc3_alloc_event_buffers(struct dwc3 *dwc, unsigned int length)
  {
  	struct dwc3_event_buffer *evt;
@@ -826,7 +931,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  
  	hw_mode = DWC3_GHWPARAMS0_MODE(dwc->hwparams.hwparams0);
  	if (hw_mode == DWC3_GHWPARAMS0_MODE_HOST) {
-@@ -545,8 +558,29 @@
+@@ -545,8 +616,29 @@ static int dwc3_alloc_event_buffers(struct dwc3 *dwc, unsigned int length)
  		return PTR_ERR(evt);
  	}
  	dwc->ev_buf = evt;
@@ -857,7 +962,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  }
  
  /**
-@@ -559,6 +593,7 @@
+@@ -559,6 +651,7 @@ int dwc3_event_buffers_setup(struct dwc3 *dwc)
  {
  	struct dwc3_event_buffer	*evt;
  	u32				reg;
@@ -865,7 +970,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  
  	if (!dwc->ev_buf)
  		return 0;
-@@ -575,6 +610,22 @@
+@@ -575,6 +668,22 @@ int dwc3_event_buffers_setup(struct dwc3 *dwc)
  	/* Clear any stale event */
  	reg = dwc3_readl(dwc, DWC3_GEVNTCOUNT(0));
  	dwc3_writel(dwc, DWC3_GEVNTCOUNT(0), reg);
@@ -888,7 +993,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  	return 0;
  }
  
-@@ -582,6 +633,7 @@
+@@ -582,6 +691,7 @@ void dwc3_event_buffers_cleanup(struct dwc3 *dwc)
  {
  	struct dwc3_event_buffer	*evt;
  	u32				reg;
@@ -896,7 +1001,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  
  	if (!dwc->ev_buf)
  		return;
-@@ -605,6 +657,15 @@
+@@ -605,6 +715,15 @@ void dwc3_event_buffers_cleanup(struct dwc3 *dwc)
  	/* Clear any stale event */
  	reg = dwc3_readl(dwc, DWC3_GEVNTCOUNT(0));
  	dwc3_writel(dwc, DWC3_GEVNTCOUNT(0), reg);
@@ -912,7 +1017,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  }
  
  static void dwc3_core_num_eps(struct dwc3 *dwc)
-@@ -2315,6 +2376,11 @@
+@@ -2315,6 +2434,11 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
  	dwc->regs_size	= resource_size(&dwc_res);
  
  	dwc3_get_properties(dwc);
@@ -924,7 +1029,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  
  	dwc3_get_software_properties(dwc, &data->properties);
  
-@@ -2358,6 +2424,15 @@
+@@ -2358,6 +2482,15 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
  			goto err_disable_clks;
  	}
  
@@ -940,18 +1045,34 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  	/*
  	 * Currently only DWC3 controllers that are host-only capable
  	 * can have more than one port.
-@@ -2400,6 +2475,10 @@
+@@ -2400,6 +2533,10 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
  	if (ret)
  		goto err_free_event_buffers;
  
 +	if (dwc->pamu3_capable && dwc->dr_mode != USB_DR_MODE_PERIPHERAL) {
-+		ret = -EOPNOTSUPP;
-+		goto err_free_event_buffers;
++		dev_info(dev, "SY108: pamu3 with dr_mode=%d, gate bypassed\n",
++			 dwc->dr_mode);
 +	}
  	ret = dwc3_core_init(dwc);
  	if (ret) {
  		dev_err_probe(dev, ret, "failed to initialize core\n");
-@@ -2508,6 +2587,71 @@
+@@ -2419,6 +2556,15 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
+ 
+ 	dma_set_max_seg_size(dev, UINT_MAX);
+ 
++	dwc->sy108_role = dwc->dr_mode == USB_DR_MODE_HOST ? 1 : 2;
++	mutex_init(&dwc->sy108_role_lock);
++	INIT_WORK(&dwc->drd_work, __dwc3_set_mode);
++	ret = device_create_file(dev, &dev_attr_sy108_role);
++	if (ret)
++		dev_err(dev, "SY108: sy108_role sysfs failed: %d\n", ret);
++	else
++		dev_info(dev, "SY108: /sys/.../sy108_role ready (echo host|device)\n");
++
+ 	return 0;
+ 
+ err_exit_debugfs:
+@@ -2508,6 +2654,71 @@ void dwc3_core_remove(struct dwc3 *dwc)
  }
  EXPORT_SYMBOL_GPL(dwc3_core_remove);
  
@@ -1023,7 +1144,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  static void dwc3_remove(struct platform_device *pdev)
  {
  	dwc3_core_remove(platform_get_drvdata(pdev));
-@@ -2546,6 +2690,10 @@
+@@ -2546,6 +2757,10 @@ static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
  	int i;
  	int ret;
  
@@ -1034,7 +1155,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  	if (!pm_runtime_suspended(dwc->dev) && !PMSG_IS_AUTO(msg)) {
  		dwc->susphy_state = (dwc3_readl(dwc, DWC3_GUSB2PHYCFG(0)) &
  				    DWC3_GUSB2PHYCFG_SUSPHY) ||
-@@ -2926,6 +3074,9 @@
+@@ -2926,6 +3141,9 @@ static struct platform_driver dwc3_driver = {
  		.of_match_table	= of_match_ptr(of_dwc3_match),
  		.acpi_match_table = ACPI_PTR(dwc3_acpi_match),
  		.pm	= &dwc3_dev_pm_ops,
@@ -1044,7 +1165,7 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
  	},
  };
  
-@@ -2933,5 +3084,5 @@
+@@ -2933,5 +3151,5 @@ module_platform_driver(dwc3_driver);
  
  MODULE_ALIAS("platform:dwc3");
  MODULE_AUTHOR("Felipe Balbi <balbi@ti.com>");
@@ -1052,9 +1173,10 @@ diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
 +MODULE_LICENSE("GPL");
  MODULE_DESCRIPTION("DesignWare USB3 DRD Controller Driver");
 diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
+index 267c922..91e4ca8 100644
 --- a/drivers/usb/dwc3/core.h
 +++ b/drivers/usb/dwc3/core.h
-@@ -1227,6 +1227,13 @@
+@@ -1227,6 +1227,13 @@ struct dwc3 {
  	struct resource		xhci_resources[DWC3_XHCI_RESOURCES_NUM];
  
  	struct dwc3_event_buffer *ev_buf;
@@ -1068,7 +1190,17 @@ diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
  	struct dwc3_ep		*eps[DWC3_ENDPOINTS_NUM];
  
  	struct usb_gadget	*gadget;
+@@ -1262,6 +1269,8 @@ struct dwc3 {
+ 	enum usb_dr_mode	dr_mode;
+ 	u32			current_dr_role;
+ 	u32			desired_dr_role;
++	int			sy108_role;
++	struct mutex		sy108_role_lock;
+ 	struct extcon_dev	*edev;
+ 	struct notifier_block	edev_nb;
+ 	enum usb_phy_interface	hsphy_mode;
 diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple.c
+index 541524d..ab6b52d 100644
 --- a/drivers/usb/dwc3/dwc3-of-simple.c
 +++ b/drivers/usb/dwc3/dwc3-of-simple.c
 @@ -21,6 +21,22 @@
@@ -1094,7 +1226,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  
  struct dwc3_of_simple {
  	struct device		*dev;
-@@ -28,22 +44,83 @@
+@@ -28,22 +44,83 @@ struct dwc3_of_simple {
  	int			num_clocks;
  	struct reset_control	*resets;
  	bool			need_reset;
@@ -1182,7 +1314,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  
  	/*
  	 * Some controllers need to toggle the usb3-otg reset before trying to
-@@ -52,11 +129,17 @@
+@@ -52,11 +129,17 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
  	if (of_device_is_compatible(np, "rockchip,rk3399-dwc3"))
  		simple->need_reset = true;
  
@@ -1202,7 +1334,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  	}
  
  	ret = reset_control_deassert(simple->resets);
-@@ -68,13 +151,41 @@
+@@ -68,13 +151,41 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
  		goto err_resetc_assert;
  
  	simple->num_clocks = ret;
@@ -1247,7 +1379,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  
  	pm_runtime_set_active(dev);
  	pm_runtime_enable(dev);
-@@ -82,8 +193,17 @@
+@@ -82,8 +193,17 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
  
  	return 0;
  
@@ -1265,7 +1397,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  err_clk_put_all:
  	clk_bulk_put_all(simple->num_clocks, simple->clks);
  
-@@ -92,12 +212,21 @@
+@@ -92,12 +212,21 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
  
  err_resetc_put:
  	reset_control_put(simple->resets);
@@ -1288,7 +1420,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  
  	clk_bulk_disable_unprepare(simple->num_clocks, simple->clks);
  	clk_bulk_put_all(simple->num_clocks, simple->clks);
-@@ -107,9 +236,12 @@
+@@ -107,9 +236,12 @@ static void __dwc3_of_simple_teardown(struct dwc3_of_simple *simple)
  
  	reset_control_put(simple->resets);
  
@@ -1304,7 +1436,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  }
  
  static void dwc3_of_simple_remove(struct platform_device *pdev)
-@@ -123,13 +255,20 @@
+@@ -123,13 +255,20 @@ static void dwc3_of_simple_shutdown(struct platform_device *pdev)
  {
  	struct dwc3_of_simple	*simple = platform_get_drvdata(pdev);
  
@@ -1326,7 +1458,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  	clk_bulk_disable(simple->num_clocks, simple->clks);
  
  	return 0;
-@@ -139,6 +278,8 @@
+@@ -139,6 +278,8 @@ static int __maybe_unused dwc3_of_simple_runtime_resume(struct device *dev)
  {
  	struct dwc3_of_simple	*simple = dev_get_drvdata(dev);
  
@@ -1335,7 +1467,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  	return clk_bulk_enable(simple->num_clocks, simple->clks);
  }
  
-@@ -146,6 +287,8 @@
+@@ -146,6 +287,8 @@ static int __maybe_unused dwc3_of_simple_suspend(struct device *dev)
  {
  	struct dwc3_of_simple *simple = dev_get_drvdata(dev);
  
@@ -1344,7 +1476,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  	if (simple->need_reset)
  		reset_control_assert(simple->resets);
  
-@@ -169,6 +312,7 @@
+@@ -169,6 +312,7 @@ static const struct dev_pm_ops dwc3_of_simple_dev_pm_ops = {
  };
  
  static const struct of_device_id of_dwc3_simple_match[] = {
@@ -1352,7 +1484,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  	{ .compatible = "rockchip,rk3399-dwc3" },
  	{ .compatible = "sprd,sc9860-dwc3" },
  	{ .compatible = "allwinner,sun50i-h6-dwc3" },
-@@ -187,10 +331,12 @@
+@@ -187,10 +331,12 @@ static struct platform_driver dwc3_of_simple_driver = {
  		.name	= "dwc3-of-simple",
  		.of_match_table = of_dwc3_simple_match,
  		.pm	= &dwc3_of_simple_dev_pm_ops,
@@ -1367,6 +1499,7 @@ diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple
  MODULE_DESCRIPTION("DesignWare USB3 OF Simple Glue Layer");
  MODULE_AUTHOR("Felipe Balbi <balbi@ti.com>");
 diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
+index c7d82a2..87bfe09 100644
 --- a/drivers/usb/dwc3/gadget.c
 +++ b/drivers/usb/dwc3/gadget.c
 @@ -16,11 +16,13 @@
@@ -1383,7 +1516,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  
  #include "debug.h"
  #include "core.h"
-@@ -660,6 +662,12 @@
+@@ -660,6 +662,12 @@ static int dwc3_gadget_set_ep_config(struct dwc3_ep *dep, unsigned int action)
  		params.param1 |= DWC3_DEPCFG_BINTERVAL_M1(bInterval_m1);
  	}
  
@@ -1396,7 +1529,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	return dwc3_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETEPCONFIG, &params);
  }
  
-@@ -1019,6 +1027,8 @@
+@@ -1019,6 +1027,8 @@ static int __dwc3_gadget_ep_enable(struct dwc3_ep *dep, unsigned int action)
  	 * Issue StartTransfer here with no-op TRB so we can always rely on No
  	 * Response Update Transfer command.
  	 */
@@ -1405,17 +1538,17 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	if (dep->stream_capable) {
  		if (dep->flags & (DWC3_EP_END_TRANSFER_PENDING |
  				  DWC3_EP_DELAY_STOP)) {
-@@ -1204,11 +1214,176 @@
+@@ -1204,12 +1214,177 @@ static int dwc3_gadget_ep_disable(struct usb_ep *ep)
  		return 0;
  
  	spin_lock_irqsave(&dwc->lock, flags);
 -	ret = __dwc3_gadget_ep_disable(dep);
 +	ret = dwc3_pamu3_ep_owned(dep) ? -EBUSY : __dwc3_gadget_ep_disable(dep);
-+	spin_unlock_irqrestore(&dwc->lock, flags);
-+
-+	return ret;
-+}
-+
+ 	spin_unlock_irqrestore(&dwc->lock, flags);
+ 
+ 	return ret;
+ }
+ 
 +int dwc3_pamu3_claim(struct device *controller, struct device *owner,
 +		     struct usb_ep *out, struct usb_ep *in)
 +{
@@ -1470,7 +1603,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
 +			    DWC3_GEVNTSIZ_SIZE(evt->length));
 +	}
 +out:
- 	spin_unlock_irqrestore(&dwc->lock, flags);
++	spin_unlock_irqrestore(&dwc->lock, flags);
 +	return ret;
 +}
 +EXPORT_SYMBOL_GPL(dwc3_pamu3_claim);
@@ -1518,7 +1651,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
 +	dep->resource_index = 0;
 +	return 0;
 +}
- 
++
 +static int dwc3_pamu3_finish(struct device *controller, struct device *owner,
 +			     bool release)
 +{
@@ -1567,8 +1700,8 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
 +		dwc->pamu3_claimed = false;
 +out:
 +	spin_unlock_irqrestore(&dwc->lock, flags);
- 	return ret;
- }
++	return ret;
++}
 +int dwc3_pamu3_drain(struct device *controller, struct device *owner)
 +{
 +	return dwc3_pamu3_finish(controller, owner, false);
@@ -1580,10 +1713,11 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
 +	return dwc3_pamu3_finish(controller, owner, true);
 +}
 +EXPORT_SYMBOL_GPL(dwc3_pamu3_release);
- 
++
  static struct usb_request *dwc3_gadget_ep_alloc_request(struct usb_ep *ep,
  		gfp_t gfp_flags)
-@@ -2019,6 +2194,9 @@
+ {
+@@ -2019,6 +2194,9 @@ static int __dwc3_gadget_ep_queue(struct dwc3_ep *dep, struct dwc3_request *req)
  {
  	struct dwc3		*dwc = dep->dwc;
  
@@ -1593,7 +1727,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	if (!(dep->flags & DWC3_EP_ENABLED) || !dep->endpoint.desc ||
  	    !dwc->pullups_connected || !dwc->connected) {
  		dev_dbg(dwc->dev, "%s: can't queue to disabled endpoint\n",
-@@ -2942,11 +3120,11 @@
+@@ -2942,11 +3120,11 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
   *
   * To calculate RxFIFO size we need two numbers:
   * MDWIDTH = size, in bits, of the internal memory bus
@@ -1607,7 +1741,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
   *
   * 24 bytes is for 3x SETUP packets
   * 16 bytes is a clock domain crossing tolerance
-@@ -2956,6 +3134,8 @@
+@@ -2956,6 +3134,8 @@ static irqreturn_t dwc3_thread_interrupt(int irq, void *_dwc);
  static void dwc3_gadget_setup_nump(struct dwc3 *dwc)
  {
  	u32 ram2_depth;
@@ -1616,7 +1750,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	u32 mdwidth;
  	u32 nump;
  	u32 reg;
-@@ -2963,7 +3143,18 @@
+@@ -2963,7 +3143,18 @@ static void dwc3_gadget_setup_nump(struct dwc3 *dwc)
  	ram2_depth = DWC3_GHWPARAMS7_RAM2_DEPTH(dwc->hwparams.hwparams7);
  	mdwidth = dwc3_mdwidth(dwc);
  
@@ -1636,7 +1770,7 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	nump = min_t(u32, nump, 16);
  
  	/* update NumP */
-@@ -2991,18 +3182,20 @@
+@@ -2991,18 +3182,20 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
  		dwc3_writel(dwc, DWC3_DEV_IMOD(0), 0);
  	}
  
@@ -1668,9 +1802,10 @@ diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
  	dwc3_writel(dwc, DWC3_GRXTHRCFG, reg);
  
 diff --git a/drivers/usb/dwc3/gadget.h b/drivers/usb/dwc3/gadget.h
+index 45f113b..4a094cb 100644
 --- a/drivers/usb/dwc3/gadget.h
 +++ b/drivers/usb/dwc3/gadget.h
-@@ -19,6 +19,13 @@
+@@ -19,6 +19,13 @@ struct dwc3;
  #define to_dwc3_ep(ep)		(container_of(ep, struct dwc3_ep, endpoint))
  #define gadget_to_dwc(g)	(dev_get_platdata(&g->dev))
  
@@ -1685,9 +1820,10 @@ diff --git a/drivers/usb/dwc3/gadget.h b/drivers/usb/dwc3/gadget.h
  #define DWC3_DEPCFG_INT_NUM(n)		(((n) & 0x1f) << 0)
  #define DWC3_DEPCFG_XFER_COMPLETE_EN	BIT(8)
 diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
+index de67768..355cf54 100644
 --- a/drivers/usb/gadget/composite.c
 +++ b/drivers/usb/gadget/composite.c
-@@ -942,6 +942,8 @@
+@@ -942,6 +942,8 @@ static void reset_config(struct usb_composite_dev *cdev)
  	}
  	cdev->config = NULL;
  	cdev->delayed_status = 0;
@@ -1696,7 +1832,7 @@ diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
  }
  
  static int set_config(struct usb_composite_dev *cdev,
-@@ -1765,6 +1767,14 @@
+@@ -1765,6 +1767,14 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
  	struct usb_function		*iter;
  	u8				endp;
  
@@ -1711,7 +1847,7 @@ diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
  	if (w_length > USB_COMP_EP0_BUFSIZ) {
  		if (ctrl->bRequestType & USB_DIR_IN) {
  			/* Cast away the const, we are going to overwrite on purpose. */
-@@ -2758,6 +2768,54 @@
+@@ -2758,6 +2768,54 @@ void usb_composite_setup_continue(struct usb_composite_dev *cdev)
  }
  EXPORT_SYMBOL_GPL(usb_composite_setup_continue);
  
@@ -1767,6 +1903,7 @@ diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
  {
  	return kasprintf(GFP_KERNEL, "%s %s with %s", init_utsname()->sysname,
 diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index 5b28b87..441f49c 100644
 --- a/drivers/usb/gadget/function/f_ncm.c
 +++ b/drivers/usb/gadget/function/f_ncm.c
 @@ -22,6 +22,8 @@
@@ -1778,7 +1915,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  
  #include "u_ether.h"
  #include "u_ether_configfs.h"
-@@ -76,6 +78,16 @@
+@@ -76,6 +78,16 @@ struct f_ncm {
  	struct sk_buff			*skb_tx_ndp;
  	u16				ndp_dgram_count;
  	struct hrtimer			task_timer;
@@ -1795,7 +1932,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  };
  
  static inline struct f_ncm *func_to_ncm(struct usb_function *f)
-@@ -531,6 +543,226 @@
+@@ -531,6 +543,226 @@ static inline void ncm_reset_values(struct f_ncm *ncm)
  	ncm->port.fixed_in_len = NTB_DEFAULT_IN_SIZE;
  }
  
@@ -2022,7 +2159,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  /*
   * Context: ncm->lock held
   */
-@@ -666,6 +898,15 @@
+@@ -666,6 +898,15 @@ static void ncm_ep0out_complete(struct usb_ep *ep, struct usb_request *req)
  		DBG(cdev, "Got wrong INPUT SIZE (%d) from host\n", in_size);
  		goto invalid;
  	}
@@ -2038,7 +2175,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  
  	ncm->port.fixed_in_len = in_size;
  	VDBG(cdev, "Set NTB INPUT SIZE %d\n", in_size);
-@@ -682,6 +923,7 @@
+@@ -682,6 +923,7 @@ static int ncm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
  	struct usb_composite_dev *cdev = f->config->cdev;
  	struct usb_request	*req = cdev->req;
  	int			value = -EOPNOTSUPP;
@@ -2046,7 +2183,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  	u16			w_index = le16_to_cpu(ctrl->wIndex);
  	u16			w_value = le16_to_cpu(ctrl->wValue);
  	u16			w_length = le16_to_cpu(ctrl->wLength);
-@@ -723,9 +965,23 @@
+@@ -723,9 +965,23 @@ static int ncm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
  
  		if (w_length == 0 || w_value != 0 || w_index != ncm->ctrl_id)
  			goto invalid;
@@ -2070,7 +2207,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  		VDBG(cdev, "Host asked NTB parameters\n");
  		break;
  
-@@ -778,6 +1034,8 @@
+@@ -778,6 +1034,8 @@ static int ncm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
  			DBG(cdev, "NCM16 selected\n");
  			break;
  		case 0x0001:
@@ -2079,7 +2216,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  			ncm->parser_opts = &ndp32_opts;
  			DBG(cdev, "NCM32 selected\n");
  			break;
-@@ -812,6 +1070,8 @@
+@@ -812,6 +1070,8 @@ static int ncm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
  			DBG(cdev, "non-CRC mode selected\n");
  			break;
  		case 0x0001:
@@ -2088,7 +2225,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  			ncm->is_crc = true;
  			DBG(cdev, "CRC mode selected\n");
  			break;
-@@ -845,6 +1105,11 @@
+@@ -845,6 +1105,11 @@ static int ncm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
  		req->zero = 0;
  		req->length = value;
  		value = usb_ep_queue(cdev->gadget->ep0, req, GFP_ATOMIC);
@@ -2100,7 +2237,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  		if (value < 0)
  			ERROR(cdev, "ncm req %02x.%02x response err %d\n",
  					ctrl->bRequestType, ctrl->bRequest,
-@@ -880,6 +1145,10 @@
+@@ -880,6 +1145,10 @@ static int ncm_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
  	} else if (intf == ncm->data_id) {
  		if (alt > 1)
  			goto fail;
@@ -2111,7 +2248,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  
  		if (ncm->netdev) {
  			DBG(cdev, "reset ncm\n");
-@@ -939,6 +1208,10 @@
+@@ -939,6 +1208,10 @@ static int ncm_get_alt(struct usb_function *f, unsigned intf)
  
  	if (intf == ncm->ctrl_id)
  		return 0;
@@ -2122,7 +2259,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  	return ncm->port.in_ep->enabled ? 1 : 0;
  }
  
-@@ -1409,9 +1682,16 @@
+@@ -1409,9 +1682,16 @@ static void ncm_disable(struct usb_function *f)
  
  	DBG(cdev, "ncm deactivated\n");
  
@@ -2142,7 +2279,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  	}
  
  	if (ncm->notify->enabled) {
-@@ -1485,10 +1765,13 @@
+@@ -1485,10 +1765,13 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
  		return -EINVAL;
  
  	ncm_opts = container_of(f->fi, struct f_ncm_opts, func_inst);
@@ -2158,7 +2295,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  			return -ENOMEM;
  	}
  
-@@ -1585,6 +1868,50 @@
+@@ -1585,6 +1868,50 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
  			ncm_ss_function, ncm_ss_function);
  	if (status)
  		return status;
@@ -2209,7 +2346,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  
  	/*
  	 * NOTE:  all that is done without knowing or caring about
-@@ -1679,12 +2006,45 @@
+@@ -1679,12 +2006,45 @@ static ssize_t ncm_opts_max_segment_size_store(struct config_item *item,
  
  CONFIGFS_ATTR(ncm_opts_, max_segment_size);
  
@@ -2255,7 +2392,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  	NULL,
  };
  
-@@ -1767,6 +2127,19 @@
+@@ -1767,6 +2127,19 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
  	DBG(c->cdev, "ncm unbind\n");
  
  	ncm_opts = container_of(f->fi, struct f_ncm_opts, func_inst);
@@ -2275,7 +2412,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  
  	hrtimer_cancel(&ncm->task_timer);
  
-@@ -1804,6 +2177,11 @@
+@@ -1804,6 +2177,11 @@ static struct usb_function *ncm_alloc(struct usb_function_instance *fi)
  	opts = container_of(fi, struct f_ncm_opts, func_inst);
  	mutex_lock(&opts->lock);
  	opts->refcnt++;
@@ -2288,6 +2425,7 @@ diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f
  	/* export host's Ethernet address in CDC format */
  	status = gether_get_host_addr_cdc(opts->net, ncm->ethaddr,
 diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function/f_rndis.c
+index 7de1c5f..df48cad 100644
 --- a/drivers/usb/gadget/function/f_rndis.c
 +++ b/drivers/usb/gadget/function/f_rndis.c
 @@ -25,6 +25,11 @@
@@ -2302,7 +2440,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  #include "rndis.h"
  #include "configfs.h"
  
-@@ -80,6 +85,19 @@
+@@ -80,6 +85,19 @@ struct f_rndis {
  	struct usb_ep			*notify;
  	struct usb_request		*notify_req;
  	atomic_t			notify_count;
@@ -2322,7 +2460,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  };
  
  static inline struct f_rndis *func_to_rndis(struct usb_function *f)
-@@ -87,6 +105,304 @@
+@@ -87,6 +105,304 @@ static inline struct f_rndis *func_to_rndis(struct usb_function *f)
  	return container_of(f, struct f_rndis, port.func);
  }
  
@@ -2627,7 +2765,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  /*-------------------------------------------------------------------------*/
  
  /*
-@@ -442,6 +758,14 @@
+@@ -442,6 +758,14 @@ static void rndis_command_complete(struct usb_ep *ep, struct usb_request *req)
  	struct f_rndis			*rndis = req->context;
  	int				status;
  
@@ -2642,7 +2780,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  	/* received RNDIS command from USB_CDC_SEND_ENCAPSULATED_COMMAND */
  //	spin_lock(&dev->lock);
  	status = rndis_msg_parser(rndis->params, (u8 *) req->buf);
-@@ -547,6 +871,10 @@
+@@ -547,6 +871,10 @@ static int rndis_set_alt(struct usb_function *f, unsigned intf, unsigned alt)
  	} else if (intf == rndis->data_id) {
  		struct net_device	*net;
  
@@ -2653,7 +2791,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  		if (rndis->port.in_ep->enabled) {
  			DBG(cdev, "reset rndis\n");
  			gether_disconnect(&rndis->port);
-@@ -601,13 +929,25 @@
+@@ -601,13 +929,25 @@ static void rndis_disable(struct usb_function *f)
  	struct f_rndis		*rndis = func_to_rndis(f);
  	struct usb_composite_dev *cdev = f->config->cdev;
  
@@ -2682,7 +2820,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  
  	usb_ep_disable(rndis->notify);
  	rndis->notify->desc = NULL;
-@@ -792,6 +1132,21 @@
+@@ -792,6 +1132,21 @@ rndis_bind(struct usb_configuration *c, struct usb_function *f)
  		f->os_desc_n = 1;
  
  	}
@@ -2704,7 +2842,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  	rndis->notify_req = no_free_ptr(request);
  
  	rndis_opts->bind_count++;
-@@ -851,6 +1206,9 @@
+@@ -851,6 +1206,9 @@ USB_ETHER_CONFIGFS_ITEM_ATTR_U8_RW(rndis, subclass);
  
  /* f_rndis_opts_protocol */
  USB_ETHER_CONFIGFS_ITEM_ATTR_U8_RW(rndis, protocol);
@@ -2714,7 +2852,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  
  static struct configfs_attribute *rndis_attrs[] = {
  	&rndis_opts_attr_dev_addr,
-@@ -860,6 +1218,9 @@
+@@ -860,6 +1218,9 @@ static struct configfs_attribute *rndis_attrs[] = {
  	&rndis_opts_attr_class,
  	&rndis_opts_attr_subclass,
  	&rndis_opts_attr_protocol,
@@ -2724,7 +2862,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  	NULL,
  };
  
-@@ -947,6 +1308,21 @@
+@@ -947,6 +1308,21 @@ static void rndis_unbind(struct usb_configuration *c, struct usb_function *f)
  	struct f_rndis_opts	*rndis_opts;
  
  	rndis_opts = container_of(f->fi, struct f_rndis_opts, func_inst);
@@ -2746,7 +2884,7 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  
  	kfree(f->os_desc_table);
  	f->os_desc_n = 0;
-@@ -980,6 +1356,17 @@
+@@ -980,6 +1356,17 @@ static struct usb_function *rndis_alloc(struct usb_function_instance *fi)
  	rndis->manufacturer = opts->manufacturer;
  
  	rndis->port.ioport = netdev_priv(opts->net);
@@ -2765,9 +2903,10 @@ diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function
  	/* RNDIS activates when the host changes this filter */
  	rndis->port.cdc_filter = 0;
 diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/rndis.c
+index a2fd239..f3e6c33 100644
 --- a/drivers/usb/gadget/function/rndis.c
 +++ b/drivers/usb/gadget/function/rndis.c
-@@ -513,6 +513,14 @@
+@@ -513,6 +513,14 @@ static int gen_ndis_set_resp(struct rndis_params *params, u32 OID,
  		 *	PROMISCUOUS, DIRECTED,
  		 *	MULTICAST, ALL_MULTICAST, BROADCAST
  		 */
@@ -2782,7 +2921,7 @@ diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/r
  		*params->filter = (u16)get_unaligned_le32(buf);
  		pr_debug("%s: RNDIS_OID_GEN_CURRENT_PACKET_FILTER %08x\n",
  			__func__, *params->filter);
-@@ -524,9 +532,11 @@
+@@ -524,9 +532,11 @@ static int gen_ndis_set_resp(struct rndis_params *params, u32 OID,
  		retval = 0;
  		if (*params->filter) {
  			params->state = RNDIS_DATA_INITIALIZED;
@@ -2797,7 +2936,7 @@ diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/r
  		} else {
  			params->state = RNDIS_INITIALIZED;
  			netif_carrier_off(params->dev);
-@@ -569,7 +579,13 @@
+@@ -569,7 +579,13 @@ static int rndis_init_response(struct rndis_params *params,
  	resp->MessageType = cpu_to_le32(RNDIS_MSG_INIT_C);
  	resp->MessageLength = cpu_to_le32(52);
  	resp->RequestID = buf->RequestID; /* Still LE in msg buffer */
@@ -2812,7 +2951,7 @@ diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/r
  	resp->MajorVersion = cpu_to_le32(RNDIS_MAJOR_VERSION);
  	resp->MinorVersion = cpu_to_le32(RNDIS_MINOR_VERSION);
  	resp->DeviceFlags = cpu_to_le32(RNDIS_DF_CONNECTIONLESS);
-@@ -825,6 +841,8 @@
+@@ -825,6 +841,8 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
  	case RNDIS_MSG_HALT:
  		pr_debug("%s: RNDIS_MSG_HALT\n",
  			__func__);
@@ -2821,7 +2960,7 @@ diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/r
  		params->state = RNDIS_UNINITIALIZED;
  		if (params->dev) {
  			netif_carrier_off(params->dev);
-@@ -840,6 +858,8 @@
+@@ -840,6 +858,8 @@ int rndis_msg_parser(struct rndis_params *params, u8 *buf)
  		return rndis_set_response(params, (rndis_set_msg_type *)buf);
  
  	case RNDIS_MSG_RESET:
@@ -2831,9 +2970,10 @@ diff --git a/drivers/usb/gadget/function/rndis.c b/drivers/usb/gadget/function/r
  			__func__);
  		return rndis_reset_response(params,
 diff --git a/drivers/usb/gadget/function/rndis.h b/drivers/usb/gadget/function/rndis.h
+index 6206b8b..4a7b3b8 100644
 --- a/drivers/usb/gadget/function/rndis.h
 +++ b/drivers/usb/gadget/function/rndis.h
-@@ -173,6 +173,9 @@
+@@ -173,6 +173,9 @@ typedef struct rndis_params {
  	const char		*vendorDescr;
  	void			(*resp_avail)(void *v);
  	void			*v;
@@ -2844,6 +2984,7 @@ diff --git a/drivers/usb/gadget/function/rndis.h b/drivers/usb/gadget/function/r
  	spinlock_t		resp_lock;
  } rndis_params;
 diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
+index 2a9ae59..c186f8c 100644
 --- a/drivers/usb/gadget/function/u_ether.c
 +++ b/drivers/usb/gadget/function/u_ether.c
 @@ -23,7 +23,9 @@
@@ -2857,7 +2998,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  
  /*
   * This component encapsulates the Ethernet link glue needed to provide
-@@ -59,6 +61,12 @@
+@@ -59,6 +61,12 @@ struct eth_dev {
  	spinlock_t		lock;
  	struct gether		*port_usb;
  
@@ -2870,7 +3011,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  	struct net_device	*net;
  	struct usb_gadget	*gadget;
  
-@@ -457,6 +465,163 @@
+@@ -457,6 +465,163 @@ static int ether_wakeup_host(struct gether *port)
  	return ret;
  }
  
@@ -3034,7 +3175,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
  					struct net_device *net)
  {
-@@ -515,6 +680,12 @@
+@@ -515,6 +680,12 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
  		/* ignores USB_CDC_PACKET_TYPE_DIRECTED */
  	}
  
@@ -3047,7 +3188,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  	spin_lock_irqsave(&dev->req_lock, flags);
  	/*
  	 * this freelist can be empty if an interrupt triggered disconnect()
-@@ -623,6 +794,13 @@
+@@ -623,6 +794,13 @@ static int eth_open(struct net_device *net)
  	struct gether	*link;
  
  	netdev_dbg(dev->net, "%s\n", __func__);
@@ -3061,7 +3202,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  	if (netif_carrier_ok(dev->net))
  		eth_start(dev, GFP_KERNEL);
  
-@@ -647,6 +825,10 @@
+@@ -647,6 +825,10 @@ static int eth_stop(struct net_device *net)
  		   dev->net->stats.rx_packets, dev->net->stats.tx_packets,
  		   dev->net->stats.rx_errors, dev->net->stats.tx_errors);
  
@@ -3072,7 +3213,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  	/* ensure there are no more active requests */
  	spin_lock_irqsave(&dev->lock, flags);
  	if (dev->port_usb) {
-@@ -715,12 +897,35 @@
+@@ -715,12 +897,35 @@ static int get_ether_addr_str(u8 dev_addr[ETH_ALEN], char *str, int len)
  	return 18;
  }
  
@@ -3113,7 +3254,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  };
  
  static const struct device_type gadget_type = {
-@@ -1118,6 +1323,10 @@
+@@ -1118,6 +1323,10 @@ void gether_cleanup(struct eth_dev *dev)
  	if (!dev)
  		return;
  
@@ -3125,6 +3266,7 @@ diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function
  	flush_work(&dev->work);
  	free_netdev(dev->net);
 diff --git a/drivers/usb/gadget/function/u_ether.h b/drivers/usb/gadget/function/u_ether.h
+index c85a1cf..62bf6ca 100644
 --- a/drivers/usb/gadget/function/u_ether.h
 +++ b/drivers/usb/gadget/function/u_ether.h
 @@ -37,6 +37,12 @@
@@ -3141,9 +3283,10 @@ diff --git a/drivers/usb/gadget/function/u_ether.h b/drivers/usb/gadget/function
  /*
   * This represents the USB side of an "ethernet" link, managed by a USB
 diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u_ncm.h
+index ce2f635..e077043 100644
 --- a/drivers/usb/gadget/function/u_ncm.h
 +++ b/drivers/usb/gadget/function/u_ncm.h
-@@ -42,6 +42,7 @@
+@@ -42,6 +42,7 @@ struct f_ncm_opts {
  	int				refcnt;
  
  	u16				max_segment_size;
@@ -3152,9 +3295,10 @@ diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u
  
  #endif /* U_NCM_H */
 diff --git a/drivers/usb/gadget/function/u_rndis.h b/drivers/usb/gadget/function/u_rndis.h
+index 4e64619..4037a46 100644
 --- a/drivers/usb/gadget/function/u_rndis.h
 +++ b/drivers/usb/gadget/function/u_rndis.h
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,7 @@ struct f_rndis_opts {
  	u8				class;
  	u8				subclass;
  	u8				protocol;
@@ -3162,10 +3306,98 @@ diff --git a/drivers/usb/gadget/function/u_rndis.h b/drivers/usb/gadget/function
  	struct mutex			lock;
  	int				refcnt;
  };
+diff --git a/drivers/usb/host/xhci-plat.c b/drivers/usb/host/xhci-plat.c
+index 6fd595f..42f3ff5 100644
+--- a/drivers/usb/host/xhci-plat.c
++++ b/drivers/usb/host/xhci-plat.c
+@@ -153,6 +153,21 @@ static const struct of_device_id usb_xhci_of_match[] = {
+ MODULE_DEVICE_TABLE(of, usb_xhci_of_match);
+ #endif
+ 
++static bool xhci_plat_is_orca(struct device *sysdev)
++{
++	struct device_node *np = sysdev->of_node;
++	bool ret = false;
++
++	if (!np || !of_device_is_compatible(np, "snps,dwc3"))
++		return false;
++	np = of_get_parent(np);
++	if (np) {
++		ret = of_device_is_compatible(np, "sprd,orca-dwc3");
++		of_node_put(np);
++	}
++	return ret;
++}
++
+ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const struct xhci_plat_priv *priv_match)
+ {
+ 	const struct hc_driver	*driver;
+@@ -164,6 +179,7 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	int			irq;
+ 	struct xhci_plat_priv	*priv = NULL;
+ 	const struct of_device_id *of_match;
++	bool orca;
+ 
+ 	if (usb_disabled())
+ 		return -ENODEV;
+@@ -177,6 +193,8 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (!sysdev)
+ 		sysdev = &pdev->dev;
+ 
++	orca = xhci_plat_is_orca(sysdev);
++
+ 	ret = dma_set_mask_and_coherent(sysdev, DMA_BIT_MASK(64));
+ 	if (ret)
+ 		return ret;
+@@ -206,6 +224,15 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 
+ 	xhci->allow_single_roothub = 1;
+ 
++	if (orca) {
++		dev_info(sysdev, "SY108X: step-b-skipall\n");
++		dev_info(sysdev, "SY108X: step-f-clk-reset-skipped\n");
++		hcd->skip_phy_initialization = 1;
++		xhci->imod_interval = 40000;
++		dev_info(sysdev, "SY108X: hcd ENTER irq=%d skip_phy=1\n", irq);
++		goto orca_skip_clk;
++	}
++
+ 	/*
+ 	 * Not all platforms have clks so it is not an error if the
+ 	 * clock do not exist.
+@@ -240,6 +267,7 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (ret)
+ 		goto disable_reg_clk;
+ 
++orca_skip_clk:
+ 	if (priv_match) {
+ 		priv = hcd_to_xhci_priv(hcd);
+ 		/* Just copy data for now */
+@@ -315,6 +343,9 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	if (ret)
+ 		goto disable_usb_phy;
+ 
++	if (orca)
++		dev_info(sysdev, "SY108X: usb_add_hcd OK\n");
++
+ 	if (!xhci_has_one_roothub(xhci)) {
+ 		xhci->shared_hcd = __usb_create_hcd(driver, sysdev, &pdev->dev,
+ 						    dev_name(&pdev->dev), hcd);
+@@ -361,6 +392,9 @@ int xhci_plat_probe(struct platform_device *pdev, struct device *sysdev, const s
+ 	 */
+ 	pm_runtime_forbid(&pdev->dev);
+ 
++	if (orca)
++		dev_info(sysdev, "SY108X: probe done OK\n");
++
+ 	return 0;
+ 
+ 
 diff --git a/drivers/usb/misc/Kconfig b/drivers/usb/misc/Kconfig
+index 91b62ac..75ea686 100644
 --- a/drivers/usb/misc/Kconfig
 +++ b/drivers/usb/misc/Kconfig
-@@ -359,3 +359,17 @@
+@@ -359,3 +359,17 @@ config USB_ONBOARD_DEV_USB5744
  	  during hub start-up configuration stage. It is must to enable this
  	  option on AMD Kria KR260 Robotics Starter Kit as this hub is
  	  connected to USB-SD converter which mounts the root filesystem.
@@ -3184,16 +3416,19 @@ diff --git a/drivers/usb/misc/Kconfig b/drivers/usb/misc/Kconfig
 +	  lifecycle, with single-packet framing and the SIPA Ethernet backend.
 +	  Unsupported IOMMU/nonidentity DMA and ECM framing are refused.
 diff --git a/drivers/usb/misc/Makefile b/drivers/usb/misc/Makefile
+index 494ab03..ccf70db 100644
 --- a/drivers/usb/misc/Makefile
 +++ b/drivers/usb/misc/Makefile
-@@ -35,3 +35,5 @@
+@@ -35,3 +35,5 @@ obj-$(CONFIG_USB_SISUSBVGA)		+= sisusbvga/
  obj-$(CONFIG_USB_LINK_LAYER_TEST)	+= lvstest.o
  obj-$(CONFIG_BRCM_USB_PINMAP)		+= brcmstb-usb-pinmap.o
  obj-$(CONFIG_USB_ONBOARD_DEV)		+= onboard_usb_dev.o
 +
 +obj-$(CONFIG_SPRD_PAMU3) += sprd-pamu3.o
 diff --git a/drivers/usb/misc/sprd-pamu3.h b/drivers/usb/misc/sprd-pamu3.h
---- a/drivers/usb/misc/sprd-pamu3.h
+new file mode 100644
+index 0000000..8073c0e
+--- /dev/null
 +++ b/drivers/usb/misc/sprd-pamu3.h
 @@ -0,0 +1,244 @@
 +#ifndef _PAM_USB3_H_
@@ -3440,10 +3675,541 @@ diff --git a/drivers/usb/misc/sprd-pamu3.h b/drivers/usb/misc/sprd-pamu3.h
 +} __packed;
 +
 +#endif /* _PAM_USB3_H_ */
+diff --git a/drivers/usb/typec/Kconfig b/drivers/usb/typec/Kconfig
+index 2f80c27..104a4fb 100644
+--- a/drivers/usb/typec/Kconfig
++++ b/drivers/usb/typec/Kconfig
+@@ -110,6 +110,15 @@ config TYPEC_WUSB3801
+ 	  If you choose to build this driver as a dynamically linked module, the
+ 	  module will be called wusb3801.ko.
+ 
++config TYPEC_SC27XX
++	tristate "Unisoc SC27XX (SC2730) USB Type-C port controller"
++	depends on MFD_SC27XX_PMIC
++	help
++	  Say Y here to enable detection of the Type-C port on the
++	  Unisoc SC2730 PMIC (UDX710 / SY108). The driver only
++	  reports the attach state and the data/power role; it
++	  switches no role and moves no lane.
++
+ source "drivers/usb/typec/mux/Kconfig"
+ 
+ source "drivers/usb/typec/altmodes/Kconfig"
+diff --git a/drivers/usb/typec/Makefile b/drivers/usb/typec/Makefile
+index 8a6a1c6..7e13111 100644
+--- a/drivers/usb/typec/Makefile
++++ b/drivers/usb/typec/Makefile
+@@ -11,4 +11,5 @@ obj-$(CONFIG_TYPEC_HD3SS3220)	+= hd3ss3220.o
+ obj-$(CONFIG_TYPEC_STUSB160X) 	+= stusb160x.o
+ obj-$(CONFIG_TYPEC_RT1719)	+= rt1719.o
+ obj-$(CONFIG_TYPEC_WUSB3801)	+= wusb3801.o
++obj-$(CONFIG_TYPEC_SC27XX)	+= sc27xx-typec.o
+ obj-$(CONFIG_TYPEC)		+= mux/
+diff --git a/drivers/usb/typec/sc27xx-typec.c b/drivers/usb/typec/sc27xx-typec.c
+new file mode 100644
+index 0000000..f707fae
+--- /dev/null
++++ b/drivers/usb/typec/sc27xx-typec.c
+@@ -0,0 +1,494 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Driver for Spreadtrum/Unisoc SC27XX (SC2730) USB Type-C port controller.
++ * UDX710 (orca / roc1) adaptation: a detection-only DRP driver that reports
++ * the Type-C block's attach/detach state machine as an extcon device
++ * (EXTCON_USB / EXTCON_USB_HOST), which dwc3's DRD block consumes to switch
++ * host / device.
++ *
++ * Ported from the Unisoc 4.14 kernel (drivers/usb/typec/sc27xx_typec.c) onto
++ * the mainline 7.x typec/extcon APIs. The PMIC's Type-C block (typec@380,
++ * "sprd,sc2730-typec") runs its own attach/detach state machine in the mode
++ * the device tree gives (sprd,mode / "mode": DRP on these boards), with the CC
++ * trim from the PMIC eFuse (single "cc_calib" cell, CC1 in bits[9:5], CC2 in
++ * bits[4:0]). The driver only reports what it finds:
++ *   - a Type-C port (port0) and a partner while something is attached,
++ *   - its power/data role from the attach state (sink/device or source/host),
++ *   - an extcon device (USB, USB_HOST and JACK_HEADPHONE as 4.14's),
++ *   - the CC pin in use (exposed as the "typec_cc_polarity_role" sysfs attr).
++ *
++ * It switches no role itself and moves no lane. Writing a role in the Type-C
++ * class is refused (no ops). What drives VBUS and the USB controller role
++ * (extcon-usb-gpio for VBUS, dwc3 DRD for the controller) is not its business.
++ *
++ * Left out of the vendor driver: the PD stack's hooks, the vconn regulator and
++ * the try-role option; the SC2721 variant.
++ */
++#include <linux/extcon-provider.h>
++#include <linux/interrupt.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++#include <linux/usb/typec.h>
++
++/* Type-C block registers (base = "reg", SC2730: 0x380) */
++#define SC27XX_EN			0x00
++#define SC27XX_MODE			0x04
++#define SC27XX_INT_EN			0x0c
++#define SC27XX_INT_CLR			0x10
++#define SC27XX_INT_RAW			0x14
++#define SC27XX_INT_MASK			0x18
++#define SC27XX_STATUS			0x1c
++#define SC27XX_TCCDE_CNT		0x20
++#define SC27XX_RTRIM			0x3c
++#define SC27XX_DBG1			0x60
++
++/* SC27XX_DBG1: which CC pin is in use */
++#define SC27XX_CC_MASK			GENMASK(7, 0)
++#define SC27XX_CC_1_DETECT		BIT(0)
++#define SC27XX_CC_2_DETECT		BIT(4)
++
++/* SC27XX_EN */
++#define SC27XX_TYPEC_USB20_ONLY		BIT(4)
++
++/* SC27XX_MODE */
++#define SC27XX_MODE_SNK			0
++#define SC27XX_MODE_SRC			1
++#define SC27XX_MODE_DRP			2
++#define SC27XX_MODE_MASK		3
++
++/* SC27XX_INT_EN / INT_CLR / INT_MASK */
++#define SC27XX_ATTACH_INT_EN		BIT(0)
++#define SC27XX_DETACH_INT_EN		BIT(1)
++#define SC27XX_ATTACH_INT_CLR		BIT(0)
++#define SC27XX_DETACH_INT_CLR		BIT(1)
++#define SC27XX_ATTACH_INT		BIT(0)
++#define SC27XX_DETACH_INT		BIT(1)
++
++#define SC27XX_STATE_MASK		GENMASK(4, 0)
++#define SC27XX_EVENT_MASK		GENMASK(9, 0)
++
++/* SC2730 eFuse: single "cc_calib" cell, CC1 in bits[9:5], CC2 in bits[4:0] */
++#define SC2730_EFUSE_SHIFT		0
++#define SC27XX_CC1_MASK(n)		GENMASK((n) + 9, (n) + 5)
++#define SC27XX_CC2_MASK(n)		GENMASK((n) + 4, (n))
++#define SC27XX_CC1_SHIFT(n)		(5 + (n))
++#define SC27XX_CC2_SHIFT		5
++
++/* 100 ms CC debounce (Unisoc: PD signalling at 150 ms disturbed it) */
++#define SC27XX_TCC_DEBOUNCE_CNT		0xc7f
++
++enum sc27xx_typec_state {
++	SC27XX_DETACHED_SNK,
++	SC27XX_ATTACHWAIT_SNK,
++	SC27XX_ATTACHED_SNK,
++	SC27XX_DETACHED_SRC,
++	SC27XX_ATTACHWAIT_SRC,
++	SC27XX_ATTACHED_SRC,
++	SC27XX_POWERED_CABLE,
++	SC27XX_AUDIO_CABLE,
++	SC27XX_DEBUG_CABLE,
++	SC27XX_TOGGLE_SLEEP,
++	SC27XX_ERR_RECOV,
++	SC27XX_DISABLED,
++};
++
++enum sc27xx_cc_polarity { SC27XX_CC1, SC27XX_CC2 };
++
++static const char * const sc27xx_cc_names[] = { "cc_1", "cc_2" };
++
++static const unsigned int sc27xx_typec_cable[] = {
++	EXTCON_USB,
++	EXTCON_USB_HOST,
++	EXTCON_JACK_HEADPHONE,
++	EXTCON_NONE,
++};
++
++struct sc27xx_typec {
++	struct device *dev;
++	struct regmap *regmap;
++	u32 base;
++	int irq;
++	int mode;
++	bool usb20_only;
++	struct extcon_dev *edev;
++	struct typec_port *port;
++	struct typec_partner *partner;
++	struct typec_capability cap;
++	struct mutex lock;
++	u32 state;
++	u32 pre_state;
++	enum sc27xx_cc_polarity cc;
++};
++
++static void sc27xx_typec_set_cc(struct sc27xx_typec *sc)
++{
++	enum sc27xx_cc_polarity cc = SC27XX_CC1;
++	u32 val;
++
++	if (regmap_read(sc->regmap, sc->base + SC27XX_DBG1, &val))
++		return;
++	val &= SC27XX_CC_MASK;
++	if (val & SC27XX_CC_1_DETECT)
++		cc = SC27XX_CC1;
++	else if (val & SC27XX_CC_2_DETECT)
++		cc = SC27XX_CC2;
++
++	if (cc == sc->cc)
++		return;
++	sc->cc = cc;
++	sysfs_notify(&sc->dev->kobj, NULL, "typec_cc_polarity_role");
++	kobject_uevent(&sc->dev->kobj, KOBJ_CHANGE);
++}
++
++static void sc27xx_typec_connect(struct sc27xx_typec *sc)
++{
++	enum typec_role power_role, vconn_role;
++	enum typec_data_role data_role;
++	struct typec_partner_desc desc = { .accessory = TYPEC_ACCESSORY_NONE };
++	struct typec_partner *partner;
++
++	if (sc->partner)
++		return;
++
++	switch (sc->state) {
++	case SC27XX_ATTACHED_SNK:
++	case SC27XX_DEBUG_CABLE:
++		power_role = TYPEC_SINK;
++		data_role = TYPEC_DEVICE;
++		vconn_role = TYPEC_SINK;
++		break;
++	case SC27XX_ATTACHED_SRC:
++	case SC27XX_POWERED_CABLE:
++	case SC27XX_AUDIO_CABLE:
++		power_role = TYPEC_SOURCE;
++		data_role = TYPEC_HOST;
++		vconn_role = TYPEC_SOURCE;
++		if (sc->state == SC27XX_AUDIO_CABLE)
++			desc.accessory = TYPEC_ACCESSORY_AUDIO;
++		break;
++	default:
++		/* the PMIC may report an attach in a state that is none
++		 * (Unisoc: "workaround error status") */
++		dev_dbg(sc->dev, "attach in state %u\n", sc->state);
++		return;
++	}
++
++	partner = typec_register_partner(sc->port, &desc);
++	if (IS_ERR(partner)) {
++		dev_warn(sc->dev, "cannot register the partner: %ld\n",
++			 PTR_ERR(partner));
++		return;
++	}
++	sc->partner = partner;
++	if (sc->state != SC27XX_AUDIO_CABLE) {
++		typec_set_pwr_opmode(sc->port, TYPEC_PWR_MODE_USB);
++		typec_set_pwr_role(sc->port, power_role);
++		typec_set_data_role(sc->port, data_role);
++		typec_set_vconn_role(sc->port, vconn_role);
++	}
++
++	switch (sc->state) {
++	case SC27XX_ATTACHED_SNK:
++	case SC27XX_DEBUG_CABLE:
++		sc->pre_state = SC27XX_ATTACHED_SNK;
++		extcon_set_state_sync(sc->edev, EXTCON_USB, true);
++		break;
++	case SC27XX_ATTACHED_SRC:
++		sc->pre_state = SC27XX_ATTACHED_SRC;
++		extcon_set_state_sync(sc->edev, EXTCON_USB_HOST, true);
++		break;
++	default:
++		sc->pre_state = SC27XX_AUDIO_CABLE;
++		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, true);
++		break;
++	}
++	sc27xx_typec_set_cc(sc);
++	dev_info(sc->dev, "attached: %s\n",
++		 sc->state == SC27XX_AUDIO_CABLE ? "audio accessory" :
++		 power_role == TYPEC_SINK ? "sink, device" : "source, host");
++}
++
++static void sc27xx_typec_disconnect(struct sc27xx_typec *sc)
++{
++	if (!sc->partner)
++		return;
++	typec_unregister_partner(sc->partner);
++	sc->partner = NULL;
++	typec_set_pwr_opmode(sc->port, TYPEC_PWR_MODE_USB);
++	typec_set_pwr_role(sc->port, TYPEC_SINK);
++	typec_set_data_role(sc->port, TYPEC_DEVICE);
++	typec_set_vconn_role(sc->port, TYPEC_SINK);
++
++	switch (sc->pre_state) {
++	case SC27XX_ATTACHED_SNK:
++	case SC27XX_DEBUG_CABLE:
++		extcon_set_state_sync(sc->edev, EXTCON_USB, false);
++		break;
++	case SC27XX_ATTACHED_SRC:
++		extcon_set_state_sync(sc->edev, EXTCON_USB_HOST, false);
++		break;
++	case SC27XX_AUDIO_CABLE:
++		extcon_set_state_sync(sc->edev, EXTCON_JACK_HEADPHONE, false);
++		break;
++	}
++	sc->pre_state = SC27XX_DETACHED_SNK;
++	dev_info(sc->dev, "detached\n");
++}
++
++static irqreturn_t sc27xx_typec_interrupt(int irq, void *data)
++{
++	struct sc27xx_typec *sc = data;
++	u32 event, state;
++
++	if (regmap_read(sc->regmap, sc->base + SC27XX_INT_MASK, &event))
++		return IRQ_NONE;
++	event &= SC27XX_EVENT_MASK;
++
++	mutex_lock(&sc->lock);
++	if (!regmap_read(sc->regmap, sc->base + SC27XX_STATUS, &state)) {
++		sc->state = state & SC27XX_STATE_MASK;
++		if (event & SC27XX_ATTACH_INT)
++			sc27xx_typec_connect(sc);
++		else if (event & SC27XX_DETACH_INT)
++			sc27xx_typec_disconnect(sc);
++	}
++	mutex_unlock(&sc->lock);
++
++	regmap_write(sc->regmap, sc->base + SC27XX_INT_CLR, event);
++	dev_dbg(sc->dev, "state %u, event 0x%x\n", sc->state, event);
++	return IRQ_HANDLED;
++}
++
++/* the mode from the device tree, the 100 ms debounce, then the interrupts on */
++static int sc27xx_typec_enable(struct sc27xx_typec *sc)
++{
++	u32 val;
++	int ret;
++
++	ret = regmap_read(sc->regmap, sc->base + SC27XX_MODE, &val);
++	if (ret)
++		return ret;
++	val &= ~SC27XX_MODE_MASK;
++	switch (sc->mode) {
++	case TYPEC_PORT_SRC:
++		val |= SC27XX_MODE_SRC;
++		break;
++	case TYPEC_PORT_SNK:
++		val |= SC27XX_MODE_SNK;
++		break;
++	default:
++		val |= SC27XX_MODE_DRP;
++		break;
++	}
++	ret = regmap_write(sc->regmap, sc->base + SC27XX_MODE, val);
++	if (ret)
++		return ret;
++
++	/* USB 2.0 only: sink mode only, as on 4.14 */
++	if (sc->mode == TYPEC_PORT_SNK && sc->usb20_only) {
++		ret = regmap_update_bits(sc->regmap, sc->base + SC27XX_EN,
++					 SC27XX_TYPEC_USB20_ONLY,
++					 SC27XX_TYPEC_USB20_ONLY);
++		if (ret)
++			return ret;
++	}
++
++	/* SC2730: the 100 ms CC debounce (hardware signal and clock are not
++	 * accurate; PD signalling at 150 ms disturbs the shorter default) */
++	ret = regmap_write(sc->regmap, sc->base + SC27XX_TCCDE_CNT,
++			   SC27XX_TCC_DEBOUNCE_CNT);
++	if (ret)
++		return ret;
++
++	ret = regmap_read(sc->regmap, sc->base + SC27XX_INT_EN, &val);
++	if (ret)
++		return ret;
++	val |= SC27XX_ATTACH_INT_EN | SC27XX_DETACH_INT_EN;
++	return regmap_write(sc->regmap, sc->base + SC27XX_INT_EN, val);
++}
++
++static int sc27xx_typec_get_efuse(struct sc27xx_typec *sc)
++{
++	struct nvmem_cell *cell;
++	u32 calib_data = 0;
++	size_t len;
++	void *buf;
++
++	cell = nvmem_cell_get(sc->dev, "cc_calib");
++	if (IS_ERR(cell))
++		return PTR_ERR(cell);
++
++	buf = nvmem_cell_read(cell, &len);
++	nvmem_cell_put(cell);
++	if (IS_ERR(buf))
++		return PTR_ERR(buf);
++
++	memcpy(&calib_data, buf, min(len, sizeof(calib_data)));
++	kfree(buf);
++	return calib_data;
++}
++
++/* write the CC current trims from the eFuse into RTRIM */
++static int typec_set_rtrim(struct sc27xx_typec *sc)
++{
++	unsigned long shift = SC2730_EFUSE_SHIFT;
++	int calib_data = sc27xx_typec_get_efuse(sc);
++	u32 rtrim;
++
++	if (calib_data < 0)
++		return calib_data;
++
++	rtrim = (calib_data & SC27XX_CC1_MASK(shift)) >> SC27XX_CC1_SHIFT(shift);
++	rtrim |= ((calib_data & SC27XX_CC2_MASK(shift)) >> shift) << SC27XX_CC2_SHIFT;
++
++	return regmap_write(sc->regmap, sc->base + SC27XX_RTRIM, rtrim);
++}
++
++static ssize_t typec_cc_polarity_role_show(struct device *dev,
++					    struct device_attribute *attr,
++					    char *buf)
++{
++	struct sc27xx_typec *sc = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%s\n", sc27xx_cc_names[sc->cc]);
++}
++static DEVICE_ATTR_RO(typec_cc_polarity_role);
++
++static struct attribute *sc27xx_typec_attrs[] = {
++	&dev_attr_typec_cc_polarity_role.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(sc27xx_typec);
++
++static void sc27xx_typec_unregister(void *data)
++{
++	struct sc27xx_typec *sc = data;
++
++	/* the interrupt is gone (devm, registered later): no event can come in */
++	mutex_lock(&sc->lock);
++	sc27xx_typec_disconnect(sc);
++	mutex_unlock(&sc->lock);
++	typec_unregister_port(sc->port);
++}
++
++static void sc27xx_typec_irq_off(void *data)
++{
++	struct sc27xx_typec *sc = data;
++
++	regmap_update_bits(sc->regmap, sc->base + SC27XX_INT_EN,
++			   SC27XX_ATTACH_INT_EN | SC27XX_DETACH_INT_EN, 0);
++}
++
++static int sc27xx_typec_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct sc27xx_typec *sc;
++	u32 mode, state;
++	int ret;
++
++	sc = devm_kzalloc(dev, sizeof(*sc), GFP_KERNEL);
++	if (!sc)
++		return -ENOMEM;
++	sc->dev = dev;
++	mutex_init(&sc->lock);
++	platform_set_drvdata(pdev, sc);
++
++	sc->regmap = dev_get_regmap(dev->parent, NULL);
++	if (!sc->regmap)
++		return dev_err_probe(dev, -ENODEV, "no regmap\n");
++
++	ret = of_property_read_u32(np, "reg", &sc->base);
++	if (ret)
++		return dev_err_probe(dev, ret, "no reg\n");
++
++	/* UDX710 device tree uses the bare "mode" property, as on 4.14 */
++	ret = of_property_read_u32(np, "mode", &mode);
++	if (ret)
++		return dev_err_probe(dev, ret, "no mode\n");
++
++	sc->irq = platform_get_irq(pdev, 0);
++	if (sc->irq < 0)
++		return sc->irq;
++
++	/* 4.14's reading of mode: 0 source, 2 dual role, anything else a
++	 * USB 2.0-only sink */
++	if (mode != TYPEC_PORT_SRC && mode != TYPEC_PORT_DRP) {
++		mode = TYPEC_PORT_SNK;
++		sc->usb20_only = true;
++	}
++	sc->mode = mode;
++
++	sc->edev = devm_extcon_dev_allocate(dev, sc27xx_typec_cable);
++	if (IS_ERR(sc->edev))
++		return PTR_ERR(sc->edev);
++	ret = devm_extcon_dev_register(dev, sc->edev);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot register the extcon device\n");
++
++	sc->cap.type = mode;
++	sc->cap.data = TYPEC_PORT_DRD;
++	sc->cap.revision = USB_TYPEC_REV_1_2;
++	sc->cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
++	sc->port = typec_register_port(dev, &sc->cap);
++	if (IS_ERR(sc->port))
++		return dev_err_probe(dev, PTR_ERR(sc->port),
++				     "cannot register the port\n");
++	ret = devm_add_action_or_reset(dev, sc27xx_typec_unregister, sc);
++	if (ret)
++		return ret;
++
++	ret = typec_set_rtrim(sc);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot set the CC trims from the eFuse\n");
++
++	ret = devm_request_threaded_irq(dev, sc->irq, NULL,
++					sc27xx_typec_interrupt, IRQF_ONESHOT,
++					dev_name(dev), sc);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot request the interrupt\n");
++
++	ret = sc27xx_typec_enable(sc);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot set up the Type-C block\n");
++	ret = devm_add_action_or_reset(dev, sc27xx_typec_irq_off, sc);
++	if (ret)
++		return ret;
++
++	/* something attached before the driver came (the cable at boot): its
++	 * attach interrupt may be long cleared */
++	mutex_lock(&sc->lock);
++	if (!regmap_read(sc->regmap, sc->base + SC27XX_STATUS, &state)) {
++		sc->state = state & SC27XX_STATE_MASK;
++		sc27xx_typec_connect(sc);
++	}
++	mutex_unlock(&sc->lock);
++	return 0;
++}
++
++static const struct of_device_id sc27xx_typec_match[] = {
++	{ .compatible = "sprd,sc27xx-typec" },
++	{ .compatible = "sprd,sc2730-typec" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sc27xx_typec_match);
++
++static struct platform_driver sc27xx_typec_driver = {
++	.probe = sc27xx_typec_probe,
++	.driver = {
++		.name = "sc27xx-typec",
++		.of_match_table = sc27xx_typec_match,
++		.dev_groups = sc27xx_typec_groups,
++	},
++};
++module_platform_driver(sc27xx_typec_driver);
++
++MODULE_DESCRIPTION("Unisoc SC2730 (UDX710) USB Type-C detection");
++MODULE_LICENSE("GPL");
 diff --git a/include/linux/usb/composite.h b/include/linux/usb/composite.h
+index c18041f..af9622a 100644
 --- a/include/linux/usb/composite.h
 +++ b/include/linux/usb/composite.h
-@@ -419,6 +419,15 @@
+@@ -419,6 +419,15 @@ extern void usb_composite_unregister(struct usb_composite_driver *driver);
  		       usb_composite_unregister)
  
  extern void usb_composite_setup_continue(struct usb_composite_dev *cdev);
@@ -3459,7 +4225,7 @@ diff --git a/include/linux/usb/composite.h b/include/linux/usb/composite.h
  extern int composite_dev_prepare(struct usb_composite_driver *composite,
  		struct usb_composite_dev *cdev);
  extern int composite_os_desc_req_prepare(struct usb_composite_dev *cdev,
-@@ -495,6 +504,8 @@
+@@ -495,6 +504,8 @@ struct usb_composite_dev {
  	 * data/status stages till delayed_status is zero.
  	 */
  	int				delayed_status;
