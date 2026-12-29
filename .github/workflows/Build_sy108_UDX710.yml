@@ -77,6 +77,7 @@ jobs:
       working-directory: ./immortalwrt
       run: |
         ./scripts/feeds update -a
+        
         ./scripts/feeds install -a -f
 
     - name: Download package
