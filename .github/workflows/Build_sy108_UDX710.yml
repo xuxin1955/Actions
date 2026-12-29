@@ -62,6 +62,7 @@ jobs:
     - name: Clone ImmortalWrt source
       run: |
         sudo chmod 777 /mnt
+        df -h /mnt
         git clone --depth 1 "$REPO_URL" -b "$REPO_BRANCH" /mnt/immortalwrt
         ln -sf /mnt/immortalwrt immortalwrt
         echo "IMM_COMMIT=$(git -C immortalwrt rev-parse --short HEAD)" >> $GITHUB_ENV
