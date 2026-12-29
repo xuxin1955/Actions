@@ -161,7 +161,9 @@ jobs:
         RD=$(ls bin/targets/sprd/udx710/*rootfs.cpio.gz 2>/dev/null | head -1)
         [ -n "$RD" ] || { echo "::error::rootfs.cpio.gz 缺失"; exit 1; }
         [ "$(ls bin/targets/sprd/udx710/*rootfs.cpio.gz 2>/dev/null | wc -l)" -eq 1 ] || { echo "::error::rootfs.cpio.gz 不唯一，拒绝打包"; ls -l bin/targets/sprd/udx710/; exit 1; }
-        python3 staging_dir/host/share/sy108-image/tools/image/capsule.py  --image  "$KDIR/arch/arm64/boot/Image"  --dtb    "$KDIR/arch/arm64/boot/dts/sprd/udx710-sy108-recovery.dtb"  --ramdisk "$RD"  --target recovery  --output "$FIRMWARE_DIR/recovery.bin"
+        DTB="$KDIR/image-udx710-sy108-recovery.dtb"
+        [ -f "$DTB" ] || { echo "::error::recovery dtb 缺失: $DTB"; ls -l "$KDIR"/image-*.dtb 2>/dev/null; exit 1; }
+        python3 staging_dir/host/share/sy108-image/tools/image/capsule.py  --image  "$KDIR/arch/arm64/boot/Image"  --dtb    "$DTB"  --ramdisk "$RD"  --target recovery  --output "$FIRMWARE_DIR/recovery.bin"
         echo "status=success" >> "$GITHUB_OUTPUT"
 
         ls -lh "$FIRMWARE_DIR"
